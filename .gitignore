@@ -1,0 +1,46 @@
+# Local extracted or compiled game assets (never commit copyrighted Rockstar Games files)
+assets_gtav/
+mods/stream/*.zdr
+mods/stream/*.ztyp
+mods/stream/*.zft
+mods/stream/*.ztd
+mods/stream/**/*.zdr
+mods/stream/**/*.ztyp
+mods/stream/**/*.zft
+mods/stream/**/*.ztd
+oppressor_mk2_sfx/*.wav
+oppressor_mk2_sfx/*.opus
+oppressor_mk2_sfx/*.ogg
+
+*.yft
+*.ytd
+*.awc
+*.rpf
+*.#dr
+*.#typ
+*.bin
+
+# Proprietary system fonts (copied locally by build_oppressor2_ui.py)
+oppressor_mk2_ui/*.ttf
+*.ttf
+*.otf
+
+# Local VISE runtime configs, logs, cache & preview renders
+vise.ini
+custom_menu*.json
+.data/
+*.log
+*_preview.png
+*.local.*
+
+# Python, editor, OS & scratch clutter
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.bak
+*.tmp
+graphify-out/
