@@ -27,7 +27,7 @@ T.test("sim hover stabilizer lifts bike toward hover height and caps speed", fun
         airbrake = false,
     }, pose, false, false)
 
-    T.truthy(out.vz > 0.0, "expected positive upward hover force when below 1.7m")
+    T.truthy(out.vz > 0.0, "expected positive upward hover force when below 0.9m")
     T.near(out.altitude_agl, 0.4, 1e-4)
 
     -- Low hover uses the road limit, even with flight enabled.
@@ -362,7 +362,7 @@ T.test("sim vise-menu JSON serialization, command parsing, and preset cycles", f
     T.equal(Sim.parse_vise_menu_cmd('{"seq":1,"menu_id":"a","item_id":"b","type":"toggle"}'), nil)
 
     T.near(Sim.cycle_air_sink(cfg), 1.5, 1e-4)
-    T.near(Sim.cycle_hover_height(cfg), 2.3, 1e-4)
+    T.near(Sim.cycle_hover_height(cfg), 1.2, 1e-4)
     local sp_label = Sim.cycle_speed_preset(cfg)
     T.equal(sp_label, "Fast (250/215)")
     T.equal(Sim.speed_preset_label(cfg), "Fast (250/215)")
@@ -497,4 +497,335 @@ T.test("sim countermeasure 3D FX: flares fall, divert missiles, emit puffs, chaf
     T.equal(#state.cm_fx, 6)
     T.equal(Sim.reload_countermeasures(state, cfg), true)
     T.equal(state.cm_ammo, cfg.max_countermeasures)
+end)
+
+T.test("sim climb requires throttle and ground hover keeps wings retracted until airborne", function()
+    local cfg = Sim.clone_defaults()
+    local state = Sim.new_state(cfg)
+    state.flight_active = true
+
+    -- 1. Near ground with climb=1.0, throttle=0.0, no handbrake: stays hovering, drifts gently backward, wings retracted
+    local pose: Sim.BikePose = {
+        x = 0.0,
+        y = 0.0,
+        z = 10.9,
+        vx = 0.0,
+        vy = 0.0,
+        vz = 0.0,
+        pitch_rad = 0.0,
+        roll_rad = 0.0,
+        yaw_rad = 0.0,
+        ground_z = 10.0,
+    }
+    local no_gas_climb: Sim.FlightInput = { throttle = 0.0, steer = 0.0, climb = 1.0, airbrake = false }
+    local out_nogas = Sim.step_flight(state, cfg, 1.0 / 60.0, no_gas_climb, pose, false, false)
+    for _ = 1, 20 do
+        out_nogas = Sim.step_flight(state, cfg, 1.0 / 60.0, no_gas_climb, pose, false, false)
+        pose.vx, pose.vy, pose.vz = out_nogas.vx, out_nogas.vy, out_nogas.vz
+    end
+    T.near(out_nogas.vz, 0.0, 0.15, "without throttle, pulling back must keep bike hovering over ground")
+    T.truthy(out_nogas.vy < -0.5 and math.abs(out_nogas.vy) <= 4.6, "without throttle or handbrake, pulling back must drift gently backward")
+    T.truthy(out_nogas.pitch_rad > 0.02 and out_nogas.pitch_rad <= 0.18, "without throttle, pulling back tilts nose back only subtly")
+    T.equal(state.airborne, false)
+
+    -- 1b. With handbrake (Space/A) held while pulling back, movement locks/brakes and never climbs upward
+    local hb_climb: Sim.FlightInput = { throttle = 0.0, steer = 0.0, climb = 1.0, airbrake = true }
+    local out_hb = out_nogas
+    for _ = 1, 15 do
+        out_hb = Sim.step_flight(state, cfg, 1.0 / 60.0, hb_climb, pose, false, false)
+        pose.vx, pose.vy, pose.vz = out_hb.vx, out_hb.vy, out_hb.vz
+    end
+    T.truthy(out_hb.vz <= 0.1, "with handbrake held, pulling back must never climb upward")
+    T.truthy(math.abs(out_hb.vy) < math.abs(out_nogas.vy), "handbrake must brake backward drift instead of reversing")
+
+    local w_ground = Sim.step_wing_anim(state, cfg, 0.05, true, false, 45.0, false, true, 0.0)
+    for _ = 1, 40 do
+        w_ground = Sim.step_wing_anim(state, cfg, 0.05, true, false, 45.0, false, true, 0.0)
+    end
+    T.truthy(w_ground.fins_l_dx > 0.16, "upper left wing must stay retracted while hugging the ground even fast/boosted")
+    T.truthy(w_ground.fins_r_dx < -0.16, "upper right wing must stay retracted while hugging the ground")
+
+    -- 1c. Pulling stick back without throttle or handbrake flares upper winglets partway outward
+    local w_rev = Sim.step_wing_anim(state, cfg, 0.05, true, false, 3.0, false, false, 0.0, 1.0)
+    for _ = 1, 40 do
+        w_rev = Sim.step_wing_anim(state, cfg, 0.05, true, false, 3.0, false, false, 0.0, 1.0)
+    end
+    T.truthy(w_rev.fins_l_dx < 0.08 and w_rev.fins_l_dx > 0.0, "expected partial outward flare on left winglet during stick-back reverse")
+    T.truthy(w_rev.fins_r_dx > -0.08 and w_rev.fins_r_dx < 0.0, "expected partial outward flare on right winglet during stick-back reverse")
+
+    local w_rev_hb = Sim.step_wing_anim(state, cfg, 0.05, true, false, 0.0, true, false, 0.0, 1.0)
+    for _ = 1, 40 do
+        w_rev_hb = Sim.step_wing_anim(state, cfg, 0.05, true, false, 0.0, true, false, 0.0, 1.0)
+    end
+    T.truthy(w_rev_hb.fins_l_dx > 0.16, "handbrake must keep upper winglets retracted even when pulling stick back")
+
+    -- 2. In mid-air without throttle, pulling back must NOT climb
+    pose.z = 30.0
+    pose.vx = 0.0
+    pose.vy = 0.0
+    pose.vz = 0.0
+    local out_air_nogas = Sim.step_flight(state, cfg, 0.05, no_gas_climb, pose, false, false)
+    T.truthy(out_air_nogas.vz < 0.0, "in mid-air without throttle, pulling back must not climb")
+
+    -- 3. With throttle=1.0 and climb=1.0 from ground hover, bike climbs clear of ground and wings deploy outward
+    pose.z = 10.9
+    pose.vx = 0.0
+    pose.vy = 0.0
+    pose.vz = 0.0
+    local gas_climb: Sim.FlightInput = { throttle = 1.0, steer = 0.0, climb = 1.0, airbrake = false }
+    for _ = 1, 60 do
+        local out_go = Sim.step_flight(state, cfg, 1.0 / 30.0, gas_climb, pose, false, false)
+        pose.vz = out_go.vz
+        pose.z += pose.vz * (1.0 / 30.0)
+    end
+    T.truthy(pose.z > 10.0 + cfg.hover_height_m + 1.65, "expected throttle + climb to lift clear of ground")
+    T.equal(state.airborne, true)
+
+    local w_air = Sim.step_wing_anim(state, cfg, 0.05, true, true, 20.0, false, false, 0.0)
+    for _ = 1, 40 do
+        w_air = Sim.step_wing_anim(state, cfg, 0.05, true, true, 20.0, false, false, 0.0)
+    end
+    T.truthy(w_air.fins_l_dx < -0.11, "upper left wing must extend outward once lifted away from ground")
+    T.truthy(w_air.fins_r_dx > 0.11, "upper right wing must extend outward once lifted away from ground")
+
+    -- 4. Diving toward the road is cushioned at hover height
+    pose.z = 11.4
+    pose.vz = -8.0
+    local dive_in: Sim.FlightInput = { throttle = 0.0, steer = 0.0, climb = -1.0, airbrake = false }
+    for _ = 1, 60 do
+        local out_d = Sim.step_flight(state, cfg, 1.0 / 60.0, dive_in, pose, false, false)
+        pose.vz = out_d.vz
+        pose.z += pose.vz * (1.0 / 60.0)
+        T.truthy(pose.z >= 10.0 + cfg.hover_height_m - 0.15, "diving must not slam below hover cushion")
+    end
+end)
+
+T.test("sim low hover default, legacy 1.7 migration, vertical wall hover, and upside-down glitch", function()
+    local def = Sim.clone_defaults()
+    T.near(def.hover_height_m, 0.90, 1e-4)
+    T.equal(def.wall_hover, true)
+    T.near(Sim.sanitize_config({ hover_height_m = 1.7 }).hover_height_m, 0.90, 1e-4, "legacy 1.7 default must migrate once to 0.90")
+    T.near(Sim.sanitize_config({ hover_height_m = 1.7, wall_hover = true }).hover_height_m, 1.7, 1e-4, "explicit 1.7 after migration stays preserved")
+
+    local state = Sim.new_state(def)
+    state.flight_active = true
+
+    -- 1. Approaching a vertical North skyscraper wall (normal = (0, -1, 0)) engages WALL HOVER & pitches ~vertical
+    local pose: Sim.BikePose = {
+        x = 0.0,
+        y = 0.0,
+        z = 15.0,
+        vx = 0.0,
+        vy = 8.0,
+        vz = 0.0,
+        pitch_rad = 0.0,
+        roll_rad = 0.0,
+        yaw_rad = 0.0,
+        ground_z = 0.0,
+        wall = { dist = 1.4, nx = 0.0, ny = -1.0, nz = 0.0 },
+    }
+    local thrust_only: Sim.FlightInput = { throttle = 1.0, steer = 0.0, climb = 0.0, airbrake = false }
+    local out_w = Sim.step_flight(state, def, 0.05, thrust_only, pose, false, false)
+    for _ = 1, 15 do
+        out_w = Sim.step_flight(state, def, 0.05, thrust_only, pose, false, false)
+        pose.vx, pose.vy, pose.vz = out_w.vx, out_w.vy, out_w.vz
+    end
+    T.equal(state.wall_active, true, "expected bike to latch onto skyscraper wall")
+    T.truthy(out_w.pitch_rad > 1.2, "expected vertical nose-up pitch along skyscraper wall")
+    T.truthy(out_w.vz > 10.0, "expected throttle on wall to drive Oppressor vertically up")
+
+    -- Releasing throttle holds stationary vertical wall hover (vz ~ 0)
+    local idle_in: Sim.FlightInput = { throttle = 0.0, steer = 0.0, climb = 0.0, airbrake = false }
+    for _ = 1, 25 do
+        out_w = Sim.step_flight(state, def, 0.05, idle_in, pose, false, false)
+        pose.vx, pose.vy, pose.vz = out_w.vx, out_w.vy, out_w.vz
+    end
+    T.near(out_w.vz, 0.0, 0.4, "idle on wall must hover vertically without falling")
+    local w_wall = Sim.step_wing_anim(state, def, 0.05, true, state.airborne, 20.0, false, false, 0.0)
+    T.truthy(w_wall.fins_l_dx > 0.14, "upper wings stay retracted while clinging to wall")
+
+    -- 2. Sustained climb + throttle on wall arcs over zenith onto its back facing AWAY from wall
+    local peel_in: Sim.FlightInput = { throttle = 1.0, steer = 0.0, climb = 1.0, airbrake = false }
+    local out_inv = out_w
+    for _ = 1, 10 do
+        out_inv = Sim.step_flight(state, def, 0.05, peel_in, pose, false, false)
+        pose.vx, pose.vy, pose.vz = out_inv.vx, out_inv.vy, out_inv.vz
+        pose.yaw_rad = out_inv.yaw_rad
+    end
+    T.equal(state.wall_active, false)
+    T.equal(state.inverted, true, "expected sustained climb + throttle on wall to engage upside-down flight")
+    T.truthy(math.abs(Sim.angle_diff(out_inv.yaw_rad, math.pi)) < 0.25, "wall peel must orient Oppressor away from North wall")
+    T.truthy(out_inv.vy < -5.0, "holding throttle after wall peel must fly away from the building")
+    T.truthy(math.abs(out_inv.roll_rad) > 2.7, "expected smooth continuous roll near +-pi radians")
+    local inv_hold: Sim.FlightInput = { throttle = 1.0, steer = 0.0, climb = -0.6, airbrake = false }
+    for _ = 1, 10 do
+        out_inv = Sim.step_flight(state, def, 0.05, inv_hold, pose, false, false)
+        pose.vx, pose.vy, pose.vz = out_inv.vx, out_inv.vy, out_inv.vz
+    end
+    T.equal(state.inverted, true, "active gas + stick forward must sustain inverted balance")
+    T.truthy(math.abs(out_inv.roll_rad) > 2.7, "expected roll near +-pi radians upside-down")
+    T.near(Sim.step_speed_limit(state, def, 0.05, 40.0, false), def.max_road_mps, 0.5, "inverted glitch keeps fast hover air cap")
+
+    -- 3. Releasing controls while upside-down automatically self-rights back to upright flight
+    local idle_air: Sim.FlightInput = { throttle = 0.0, steer = 0.0, climb = 0.0, airbrake = false }
+    local out_rec = out_inv
+    for _ = 1, 25 do
+        out_rec = Sim.step_flight(state, def, 0.05, idle_air, pose, false, false)
+        pose.vx, pose.vy, pose.vz = out_rec.vx, out_rec.vy, out_rec.vz
+    end
+    T.equal(state.inverted, false, "releasing controls upside down must automatically self-right")
+    T.truthy(math.abs(out_rec.roll_rad) < 0.35, "expected automatic roll back upright")
+
+    -- 4. Handbrake while inverted never ascends upward even if pulling stick back
+    pose.z = 30.0
+    pose.vz = 0.0
+    state.inverted = true
+    state.roll_rad = math.pi
+    local hb_inv: Sim.FlightInput = { throttle = 0.0, steer = 0.0, climb = 1.0, airbrake = true }
+    local out_hb = Sim.step_flight(state, def, 0.05, hb_inv, pose, false, false)
+    for _ = 1, 8 do
+        out_hb = Sim.step_flight(state, def, 0.05, hb_inv, pose, false, false)
+        pose.vz = out_hb.vz
+    end
+    T.equal(state.inverted, false, "handbrake must exit inverted flight and lock upright")
+    T.truthy(out_hb.vz <= 0.0, "handbrake while inverted must never rocket upward (+Z)")
+end)
+
+T.test("sim slope alignment, asymmetric damping, and sustained mid-air climb safety", function()
+    local cfg = Sim.clone_defaults()
+    local state = Sim.new_state(cfg)
+    state.flight_active = true
+
+    -- 1. Hovering near an upward ramp normal aligns nose pitch naturally with terrain slope
+    local slope_pose: Sim.BikePose = {
+        x = 0.0,
+        y = 0.0,
+        z = 10.9,
+        vx = 0.0,
+        vy = 0.0,
+        vz = 0.0,
+        pitch_rad = 0.0,
+        roll_rad = 0.0,
+        yaw_rad = 0.0,
+        ground_z = 10.0,
+        ground_nx = 0.0,
+        ground_ny = -0.35,
+        ground_nz = 0.936,
+    }
+    local idle_in: Sim.FlightInput = { throttle = 0.0, steer = 0.0, climb = 0.0, airbrake = false }
+    local out_slope = Sim.step_flight(state, cfg, 0.05, idle_in, slope_pose, false, false)
+    for _ = 1, 10 do
+        out_slope = Sim.step_flight(state, cfg, 0.05, idle_in, slope_pose, false, false)
+    end
+    T.truthy(out_slope.pitch_rad > 0.15, "expected hover cushion near slope normal to pitch bike upward cleanly")
+
+    -- 2. Asymmetric linear damping sheds lateral drift much faster than longitudinal glide
+    local s_lat = Sim.new_state(cfg)
+    s_lat.flight_active = true
+    local p_lat: Sim.BikePose = {
+        x = 0.0, y = 0.0, z = 30.0, vx = 1.8, vy = 0.0, vz = 0.0,
+        pitch_rad = 0.0, roll_rad = 0.0, yaw_rad = 0.0, ground_z = 0.0,
+    }
+    local s_fwd = Sim.new_state(cfg)
+    s_fwd.flight_active = true
+    local p_fwd: Sim.BikePose = {
+        x = 0.0, y = 0.0, z = 30.0, vx = 0.0, vy = 1.8, vz = 0.0,
+        pitch_rad = 0.0, roll_rad = 0.0, yaw_rad = 0.0, ground_z = 0.0,
+    }
+    local out_lat, out_fwd
+    for _ = 1, 5 do
+        out_lat = Sim.step_flight(s_lat, cfg, 0.05, idle_in, p_lat, false, false)
+        p_lat.vx, p_lat.vy, p_lat.vz = out_lat.vx, out_lat.vy, out_lat.vz
+        out_fwd = Sim.step_flight(s_fwd, cfg, 0.05, idle_in, p_fwd, false, false)
+        p_fwd.vx, p_fwd.vy, p_fwd.vz = out_fwd.vx, out_fwd.vy, out_fwd.vz
+    end
+    T.truthy(out_fwd.vy > out_lat.vx * 1.8, "expected lateral drift to damp much faster than forward coasting")
+
+    -- 3. Sustained mid-air climb (throttle + climb) never triggers accidental upside-down inversion
+    local s_air = Sim.new_state(cfg)
+    s_air.flight_active = true
+    s_air.airborne = true
+    local p_air: Sim.BikePose = {
+        x = 0.0, y = 0.0, z = 30.0, vx = 0.0, vy = 25.0, vz = 0.0,
+        pitch_rad = 0.0, roll_rad = 0.0, yaw_rad = 0.0, ground_z = 0.0,
+    }
+    local climb_in: Sim.FlightInput = { throttle = 1.0, steer = 0.0, climb = 1.0, airbrake = false }
+    local out_climb = Sim.step_flight(s_air, cfg, 0.05, climb_in, p_air, false, false)
+    for _ = 1, 40 do
+        out_climb = Sim.step_flight(s_air, cfg, 0.05, climb_in, p_air, false, false)
+        p_air.vx, p_air.vy, p_air.vz = out_climb.vx, out_climb.vy, out_climb.vz
+        p_air.z += out_climb.vz * 0.05
+    end
+    T.equal(s_air.inverted, false, "normal sustained mid-air climb must never accidentally flip upside down")
+    T.truthy(math.abs(out_climb.roll_rad) < 0.25, "expected upright roll throughout sustained open-air climb")
+end)
+
+T.test("sim 3D pitched boost, low-altitude wing deploy, dive glide, and 0.15s homing delay", function()
+    local cfg = Sim.clone_defaults()
+    local state = Sim.new_state(cfg)
+    state.flight_active = true
+    state.airborne = true
+
+    -- 1. Pitched nose-up boost pushes along 3D nose vector (+vz)
+    state.pitch_rad = 0.45
+    local pose_up: Sim.BikePose = {
+        x = 0.0, y = 0.0, z = 25.0, vx = 0.0, vy = 10.0, vz = 0.0,
+        pitch_rad = 0.45, roll_rad = 0.0, yaw_rad = 0.0, ground_z = 0.0,
+    }
+    local out_b = Sim.step_flight(state, cfg, 0.05, { throttle = 1.0, steer = 0.0, climb = 1.0, airbrake = false }, pose_up, true, true)
+    T.truthy(out_b.vz > 6.0, "expected nose-up pitched boost to add vertical +Z thrust")
+
+    -- 2. Low-altitude wing deployment hysteresis (~2.15m deploy / ~1.50m retract while still < 2.55m airborne speed threshold)
+    local s_w = Sim.new_state(cfg)
+    s_w.flight_active = true
+    local p_low: Sim.BikePose = {
+        x = 0.0, y = 0.0, z = 12.25, vx = 0.0, vy = 10.0, vz = 0.0,
+        pitch_rad = 0.0, roll_rad = 0.0, yaw_rad = 0.0, ground_z = 10.0,
+    }
+    Sim.step_flight(s_w, cfg, 0.05, { throttle = 1.0, steer = 0.0, climb = 0.0, airbrake = false }, p_low, false, false)
+    T.equal(s_w.airborne, false, "2.25m AGL stays on fast hover speed cap")
+    T.equal(s_w.wings_deployed, true, "upper wings deploy by ~2.15m AGL")
+    p_low.z = 11.40
+    Sim.step_flight(s_w, cfg, 0.05, { throttle = 1.0, steer = 0.0, climb = 0.0, airbrake = false }, p_low, false, false)
+    T.equal(s_w.wings_deployed, false, "upper wings tuck back when descending below ~1.50m AGL")
+
+    -- 3. Diving nose-down off-throttle adds forward cruise speed vs flat coasting
+    local s_dive = Sim.new_state(cfg)
+    s_dive.flight_active = true
+    s_dive.airborne = true
+    local p_dive: Sim.BikePose = {
+        x = 0.0, y = 0.0, z = 40.0, vx = 0.0, vy = 18.0, vz = -6.0,
+        pitch_rad = -0.3, roll_rad = 0.0, yaw_rad = 0.0, ground_z = 0.0,
+    }
+    local s_coast = Sim.new_state(cfg)
+    s_coast.flight_active = true
+    s_coast.airborne = true
+    local p_coast: Sim.BikePose = {
+        x = 0.0, y = 0.0, z = 40.0, vx = 0.0, vy = 18.0, vz = -6.0,
+        pitch_rad = 0.0, roll_rad = 0.0, yaw_rad = 0.0, ground_z = 0.0,
+    }
+    local out_d, out_c
+    for _ = 1, 5 do
+        out_d = Sim.step_flight(s_dive, cfg, 0.05, { throttle = 0.0, steer = 0.0, climb = -1.0, airbrake = false }, p_dive, false, false)
+        p_dive.vy, p_dive.vz = out_d.vy, out_d.vz
+        out_c = Sim.step_flight(s_coast, cfg, 0.05, { throttle = 0.0, steer = 0.0, climb = 0.0, airbrake = false }, p_coast, false, false)
+        p_coast.vy, p_coast.vz = out_c.vy, out_c.vz
+    end
+    T.truthy(out_d.vy > out_c.vy + 0.5, "diving nose down off-throttle must preserve/gain forward speed")
+
+    -- 4. Homing missiles enforce 0.15s initial flight delay before steering toward off-axis targets
+    local s_m = Sim.new_state(cfg)
+    local ok_m, m = Sim.spawn_missile(s_m, cfg, { x = 0, y = 0, z = 12 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 0, z = 0 }, "tgt_offaxis", true)
+    T.equal(ok_m, true)
+    local tmap = { tgt_offaxis = { x = 40.0, y = 60.0, z = 12.0 } }
+    Sim.step_missiles(s_m, cfg, 0.05, tmap, nil)
+    Sim.step_missiles(s_m, cfg, 0.05, tmap, nil)
+    if m ~= nil then
+        T.near(m.vx, 0.0, 1e-4, "missile must fly straight during initial 0.15s ignition delay")
+    end
+    Sim.step_missiles(s_m, cfg, 0.05, tmap, nil)
+    Sim.step_missiles(s_m, cfg, 0.05, tmap, nil)
+    if m ~= nil then
+        T.truthy(m.vx > 5.0, "missile must begin homing turn once past 0.15s delay")
+    end
 end)

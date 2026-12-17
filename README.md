@@ -12,24 +12,26 @@ A full-featured **Oppressor Mk II** hoverbike mod for **Grand Theft Auto VI (bui
   - Press `End` to spawn an Oppressor Mk II and mount immediately (or `F6` to convert/revert the bike you are currently riding).
   - Automatically detects a standalone `oppressor2` add-on or the compiled **`oppressor2_shell`** + animated wing/fin drawables via `STREAMING::IS_MODEL_VALID`. Falls back seamlessly to `pulsebike` if no 3D add-on files are installed.
   - Hides the donor bike via `ENTITY::SET_ENTITY_ALPHA(..., 0, false)` while keeping the rider and attached 3D shell visible; cleanly restores physics, visibility, and alpha on revert (`F6`).
-- **Hover, Flight & Parked Anti-Drift Physics (`X`)**
-  - **HOVER** mode capped at **208.7 km/h**; automatically transitions into **FLIGHT** mode (capped at **175 km/h**) above **3.35 m AGL**, returning to hover at **2.55 m AGL** or below.
+- **Hover, Flight, Wall-Hover & Parked Anti-Drift Physics (`X`)**
+  - **HOVER** mode hugs terrain, ramps, and water surfaces (`WATER::GET_WATER_HEIGHT`) smoothly with slope-aligned pitch/roll on its low GTA Online-style hover cushion (~0.90 m origin / ~34 cm skid clearance, capped at **208.7 km/h**); asymmetric aerodynamic damping keeps straight flight gliding cleanly while shedding sideways drift. Holding throttle (`W` / `RT` / `R2`) + climb (`LShift` / `Left Stick Back`) lifts off into **FLIGHT** mode (capped at **175 km/h**) above **3.35 m AGL**, returning to ground hover at **2.55 m AGL** or below.
+  - **Skyscraper Wall-Hover & Upside-Down Glitch**: Ride straight into a vertical building wall with throttle to climb/hover vertically along the facade (`WALL HOVER`). Sustain climb + forward thrust along the wall (~0.35 s) to roll smoothly upside down (`INVERTED`); hold gas (`W`/`RT`/`R2`) + stick forward to maintain inverted balance and climb/dive steeply, or release them (or press handbrake `Space`/`A`) to automatically roll back upright.
+  - **Throttle-Gated Climb & Gentle Stick-Back Reverse**: Pulling back without throttle or handbrake tilts the nose subtly, flares the upper winglets partway outward, and drifts gently backward instead of climbing; holding handbrake (`Space`/`A`) strictly locks movement, brakes horizontally, and settles onto the hover cushion without ever ascending.
   - **Mid-Air Hover Sink**: Slowly descends (~1.05 m/s by default, adjustable `0.0–3.0 m/s` in the menu) when hovering idle at altitude until resting near terrain.
   - **Airbrake / Descend (`Space` / `A` / `Cross`)**: Smoothly brakes and descends to hover height; overrides boost while held.
   - **Straight-Line Yaw Stability**: Locks unintended donor bike wobble when cruising straight on gamepad `RT` / `LT`.
   - **Parked Anti-Drift Anchor & Freeze**: Dismounting keeps the Oppressor Mk II anchored in place and upright (`FREEZE_ENTITY_POSITION` once settled), automatically unfreezing the moment you enter or remount it.
 - **Rocket Boost (`E` / `LS` / `L3`)**
-  - Single-pulse jet boost raising the speed cap to ~**217 km/h (135 mph)** for **~1.25 s**, accompanied by rear nozzle lighting, camera AnimPostFX, and turbine audio.
-  - Recharges off-throttle (or continuously with **Easy Boost Recharge** enabled).
+  - Single-pulse 3D pitched jet boost raising the speed cap to ~**217 km/h (135 mph)** for **~1.15 s**, accompanied by rear nozzle lighting, camera AnimPostFX, and turbine audio.
+  - Recharges when easing throttle below ~55% (or continuously with **Easy Boost Recharge** enabled).
 - **GTA VI Lazer-Style Weapon & Items Wheel (`LB`/`L1` hold or `Tab` hold)**
   - Frosted-glass radial wheel with **`WEAPONS | ITEMS`** tabs (`RB` / `R1` / `E` to switch tabs), procedural metallic SDF icons, `0.30x` slow-motion, camera-look lock, and top-center quick-switch toast.
   - **`WEAPONS` tab**: Homing Missiles, Dumbfire Missiles, Explosive Cannon, Standard MG, and **`UNARMED`** (`⊘` with crimson accent glow). Automatically filters slots to match your selected Terrorbyte loadout.
   - **`ITEMS` tab**: Flares, Chaff, Reload All (missiles + countermeasures), and Toggle Hover/Flight.
   - Holding `LB` + pressing `D-Pad Right` cancels the wheel cleanly so `vise-menu` opens without conflict.
 - **Weapons & Hostile-Only Lock-On**
-  - **Homing Missiles (`HOMING`)**: Cycles `IDLE -> ACQUIRING -> LOCKED` on hostile NPCs, police during an active wanted level, and vehicles occupied by hostile targets or other players (ignores civilians, pedestrians in passive contexts, empty cars, and your own bike).
-  - **Dumbfire Missiles (`MISSILES`)**: Manual rockets with a classic GTA Online-style white corner-bracket reticle `[ ]`.
-  - **Explosive Cannon (`EXPLOSIVE MG`)**: Rapid-fire explosive rounds (`0.085 s` cadence).
+  - **Homing Missiles (`HOMING`)**: Cycles `IDLE -> ACQUIRING -> LOCKED` out to **300 m** on hostile NPCs, police during an active wanted level, and vehicles occupied by hostile targets or other players (`5.0 s` lifetime, `1.0 s` alternating pod fire, `0.15 s` homing turn delay; ignores civilians, pedestrians in passive contexts, empty cars, and your own bike).
+  - **Dumbfire Missiles (`MISSILES`)**: Manual rockets (`1.0 s` alternating pod cadence) with a classic GTA Online-style white corner-bracket reticle `[ ]`.
+  - **Explosive Cannon (`EXPLOSIVE MG`)**: Alternating twin-barrel `150 m` raycast explosive rounds (`0.25 s` cadence).
   - **Standard MG (`STANDARD MG`)**: Non-explosive alternating dual machine guns (`0.06 s` cadence).
   - Suppresses standard rider drive-by firearms and GTA weapon wheel while mounted; reload all ammo with `R` / `D-Pad Left` (or toggle unlimited ammo in the menu).
 - **Working Countermeasures (`G` or Wheel -> Items)**
@@ -38,7 +40,7 @@ A full-featured **Oppressor Mk II** hoverbike mod for **Grand Theft Auto VI (bui
   - Holds 20 charges with a 5 s cooldown (`R` / `D-Pad Left` refills both missiles and countermeasures).
 - **Optional 3D Shell, 14 Glossy Paints & Animated Upper Wings**
   - 14 live-swappable glossy paint variants (`Black`, `White`, `Silver`, `Red`, `Dark Red`, `Blue`, `Cyan`, `Purple`, `Pink`, `Green`, `Gold`, `Yellow`, `Amber`, `Teal`).
-  - Lower landing skids (`wing_l` / `wing_r`) stay rigidly fixed like GTA Online; the 4 upper extendable wings (`fins_l` / `fins_r`) slide outward wide in flight/boost and retract smoothly when parked or braking.
+  - Lower landing skids (`wing_l` / `wing_r`) stay rigidly fixed like GTA Online; the 4 upper extendable wings (`fins_l` / `fins_r`) stay retracted while hugging the surface/hovering low (~0.90 m), flare partway when pulling stick back to reverse gently, and unfold once lifted above ~2.15 m AGL (retracting again on landing or airbrake).
 - **In-Game Workshop (`vise-menu`) & HUD (`O`)**
   - Open `Insert` / `F4` (or `LB + D-Pad Right` / `RB + D-Pad Left` on controller) -> `Extensions & Custom Menus` -> `Oppressor Mk II` to switch paints live, pick Terrorbyte weapon loadouts (`ALL`, `MISSILES`, `EXPLOSIVE_CANNON`, `STANDARD_MG`), tune speed caps, hover sink, boost recharge, HUD units (`KM/H` / `MPH`), unlimited ammo, and shell attach offsets — all saved automatically via `vise.storage`.
 

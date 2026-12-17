@@ -141,10 +141,14 @@ local function load_config(): Sim.OppressorConfig
         show_hud = vise.storage.get("show_hud"),
         use_mph = vise.storage.get("use_mph"),
         wheel_slowmo = vise.storage.get("wheel_slowmo"),
+        wall_hover = vise.storage.get("wall_hover"),
     }
     local loaded = Sim.sanitize_config(raw)
     if raw.max_road_mps == nil or raw.max_air_mps == nil then
         save_speeds(loaded)
+    end
+    if raw.wall_hover == nil and type(raw.hover_height_m) == "number" and math.abs(raw.hover_height_m - 1.7) < 0.005 then
+        vise.storage.set("hover_height_m", loaded.hover_height_m)
     end
     return loaded
 end
@@ -170,6 +174,7 @@ local function save_config(cfg: Sim.OppressorConfig)
     vise.storage.set("show_hud", cfg.show_hud)
     vise.storage.set("use_mph", cfg.use_mph)
     vise.storage.set("wheel_slowmo", cfg.wheel_slowmo)
+    vise.storage.set("wall_hover", cfg.wall_hover)
 end
 
 local cfg = load_config()
@@ -363,6 +368,7 @@ local boost_snd_id: number? = nil
 local shell_logged_unavailable = false
 local hover_snd_id: number? = nil
 local jet_snd_id: number? = nil
+local rider_stunt_protected = false
 
 -- Weapon & Items Wheel runtime state (tick thread only)
 local wheel_open = false
@@ -391,10 +397,15 @@ local menu_last_json = ""
 -- Reusable native out-buffers (allocated once, never inside UI callbacks)
 local buf_ground_z = buffer.create(4)
 local buf_ground_norm = buffer.create(16)
+local buf_water_z = buffer.create(4)
 local buf_screen_x = buffer.create(4)
 local buf_screen_y = buffer.create(4)
 local buf_closest_ped = buffer.create(16)
 local buf_ctrl_val = buffer.create(4)
+local buf_st_hit = buffer.create(16)
+local buf_st_end = buffer.create(16)
+local buf_st_norm = buffer.create(16)
+local buf_st_ent = buffer.create(16)
 
 -- UI snapshot (written exclusively in vise.on_tick, read exclusively in vise.ui.*)
 local ui_riding_oppressor = false
@@ -475,7 +486,7 @@ local function update_audio_listener()
     end
 end
 
-local function step_engine_audio(bx: number, by: number, bz: number, throttle: number, boost_active: boolean, boost_triggered: boolean)
+local function step_engine_audio(bx: number, by: number, bz: number, throttle: number, boost_active: boolean, boost_triggered: boolean, airbrake: boolean)
     if not cfg.engine_audio then
         stop_engine_audio()
         return
@@ -494,7 +505,7 @@ local function step_engine_audio(bx: number, by: number, bz: number, throttle: n
         hover_snd_id = if ok_new then new_id else nil
     end
 
-    local want_jet = boost_active or throttle > 0.22 or ui_speed_mps > 16.0
+    local want_jet = boost_active or (not airbrake and (throttle > 0.18 or ui_speed_mps > 18.0))
     if want_jet then
         local j_alive = false
         if jet_snd_id ~= nil then
@@ -658,6 +669,21 @@ local function unfreeze_parked_bike(veh: string?)
     end
 end
 
+local function set_rider_stunt_protection(ped: string?, enabled: boolean)
+    if not vise.native.available() then
+        rider_stunt_protected = false
+        return
+    end
+    if enabled == rider_stunt_protected then
+        return
+    end
+    rider_stunt_protected = enabled
+    if ped ~= nil and vise.native.handle_valid(ped) then
+        pcall(vise.native.call, "PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE", "h,i32->", ped, if enabled then 1 else 0)
+        pcall(vise.native.call, "PED::SET_PED_CONFIG_FLAG", "h,i32,b->", ped, 37, not enabled)
+    end
+end
+
 local function restore_vehicle_physics(veh: string?, ped: string?)
     if not vise.native.available() then
         return
@@ -671,8 +697,8 @@ local function restore_vehicle_physics(veh: string?, ped: string?)
         pcall(vise.native.call, "ENTITY::RESET_ENTITY_ALPHA", "h->", veh)
         pcall(vise.native.call, "ENTITY::SET_ENTITY_VISIBLE", "h,b->", veh, true)
     end
+    set_rider_stunt_protection(ped, false)
     if ped ~= nil and vise.native.handle_valid(ped) then
-        pcall(vise.native.call, "PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE", "h,i32->", ped, 0)
         pcall(vise.native.call, "ENTITY::RESET_ENTITY_ALPHA", "h->", ped)
         pcall(vise.native.call, "ENTITY::SET_ENTITY_VISIBLE", "h,b->", ped, true)
     end
@@ -687,9 +713,7 @@ local function configure_oppressor_bike(veh: string, ped: string?)
     pcall(vise.native.call, "VEHICLE::SET_VEHICLE_TYRES_CAN_BURST", "h,b->", veh, false)
     pcall(vise.native.call, "VEHICLE::SET_VEHICLE_LIGHTS", "h,i32->", veh, 2)
     -- Leave donor nitrous alone. Installing it adds independent LS thrust and twin exhausts.
-    if ped ~= nil and vise.native.handle_valid(ped) then
-        pcall(vise.native.call, "PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE", "h,i32->", ped, 1)
-    end
+    set_rider_stunt_protection(ped, true)
 end
 
 local function suppress_rider_weapons(ped: string, pad_on: boolean, force_holster: boolean)
@@ -1181,8 +1205,8 @@ local function step_pending_parts(current_veh: string?)
                         local pose = last_part_poses[pp.veh] or {
                             wing_l_roll_rad = 0.0,
                             wing_r_roll_rad = 0.0,
-                            fins_l_dx = Sim.lerp(-0.10, 0.16, state.fin_retract),
-                            fins_r_dx = Sim.lerp(0.10, -0.16, state.fin_retract),
+                            fins_l_dx = Sim.lerp(-0.14, 0.18, state.fin_retract),
+                            fins_r_dx = Sim.lerp(0.14, -0.18, state.fin_retract),
                         }
                         if attach_part_transform(obj, pp.veh, pp.part_name, pose) then
                             (parts :: { [string]: string })[pp.part_name] = obj
@@ -1253,7 +1277,20 @@ local function restore_all(reason: string)
     parked_anchors = {}
     active_bike = nil
     state.flight_active = false
+    state.airborne = false
+    state.wings_deployed = false
+    state.fin_retract = 1.0
     state.flight_yaw_rad = nil
+    state.wall_active = false
+    state.inverted = false
+    state.invert_hold_s = 0.0
+    state.invert_grace_s = 0.0
+    state.weapon_cooldown_s = 0.0
+    state.weapon_mode = Sim.allowed_weapons(cfg.weapon_loadout)[1]
+    wheel_block_rb = false
+    wheel_block_e = false
+    wheel_block_lmb = false
+    set_rider_stunt_protection(ped, false)
     Sim.clear_lock(state)
     last_ridden_bike = nil
     state.missiles = {}
@@ -1429,7 +1466,13 @@ local function step_pending_spawn(ped: string)
     end
 end
 
-local function probe_ground_z(x: number, y: number, z: number): number?
+local function probe_surface(x: number, y: number, z: number): (number?, number, number, number)
+    local surf_z: number? = nil
+    local snx, sny, snz = 0.0, 0.0, 1.0
+
+    buffer.writef32(buf_ground_norm, 0, 0.0)
+    buffer.writef32(buf_ground_norm, 4, 0.0)
+    buffer.writef32(buf_ground_norm, 8, 1.0)
     local ok_g, hit = pcall(
         vise.native.call,
         "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD",
@@ -1443,14 +1486,111 @@ local function probe_ground_z(x: number, y: number, z: number): number?
     if ok_g and hit == true then
         local gz = buffer.readf32(buf_ground_z, 0)
         if gz == gz and gz > -200.0 and gz < 4000.0 then
-            return gz
+            surf_z = gz
+            local rx = buffer.readf32(buf_ground_norm, 0)
+            local ry = buffer.readf32(buf_ground_norm, 4)
+            local rz = buffer.readf32(buf_ground_norm, 8)
+            if rx == rx and ry == ry and rz == rz and rz > 0.45 then
+                local nlen = math.sqrt(rx * rx + ry * ry + rz * rz)
+                if nlen > 0.5 then
+                    snx = rx / nlen
+                    sny = ry / nlen
+                    snz = rz / nlen
+                end
+            end
         end
     end
-    local ok_a, approx_z = pcall(vise.native.call, "PATH::GET_APPROX_HEIGHT_FOR_POINT", "f32,f32->f32", x, y)
-    if ok_a and type(approx_z) == "number" and approx_z == approx_z and approx_z > -150.0 and approx_z < 2000.0 then
-        return approx_z
+    if surf_z == nil then
+        local ok_a, approx_z = pcall(vise.native.call, "PATH::GET_APPROX_HEIGHT_FOR_POINT", "f32,f32->f32", x, y)
+        if ok_a and type(approx_z) == "number" and approx_z == approx_z and approx_z > -150.0 and approx_z < 2000.0 then
+            surf_z = approx_z
+        end
     end
-    return nil
+
+    local ok_w, hit_w = pcall(vise.native.call, "WATER::GET_WATER_HEIGHT", "v3,buf->b", x, y, z + 2.0, buf_water_z)
+    if ok_w and hit_w == true then
+        local wz = buffer.readf32(buf_water_z, 0)
+        if wz == wz and wz > -200.0 and wz < 2000.0 and (surf_z == nil or wz > surf_z) then
+            surf_z = wz
+            snx, sny, snz = 0.0, 0.0, 1.0
+        end
+    end
+
+    return surf_z, snx, sny, snz
+end
+
+local function probe_ground_z(x: number, y: number, z: number): number?
+    local sz = probe_surface(x, y, z)
+    return sz
+end
+
+local function probe_wall_surface(veh: string, bx: number, by: number, bz: number, yaw_rad: number): Sim.WallProbe?
+    if not cfg.wall_hover then
+        return nil
+    end
+    local dx: number
+    local dy: number
+    local max_dist: number
+    if state.wall_active then
+        dx = -state.wall_nx
+        dy = -state.wall_ny
+        max_dist = 4.5
+    else
+        dx = -math.sin(yaw_rad)
+        dy = math.cos(yaw_rad)
+        max_dist = 3.2
+    end
+    local tx = bx + dx * max_dist
+    local ty = by + dy * max_dist
+    local ok_s, handle = pcall(
+        vise.native.call,
+        "SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE",
+        "v3,v3,i32,h,i32->i32",
+        bx,
+        by,
+        bz,
+        tx,
+        ty,
+        bz,
+        1,
+        veh,
+        4
+    )
+    if not ok_s or type(handle) ~= "number" or handle == 0 then
+        return nil
+    end
+    buffer.writei32(buf_st_hit, 0, 0)
+    local ok_r, status = pcall(
+        vise.native.call,
+        "SHAPETEST::GET_SHAPE_TEST_RESULT",
+        "i32,buf,buf,buf,buf,b->u32",
+        handle,
+        buf_st_hit,
+        buf_st_end,
+        buf_st_norm,
+        buf_st_ent,
+        false
+    )
+    if not ok_r or status ~= 2 or buffer.readi32(buf_st_hit, 0) == 0 then
+        return nil
+    end
+    local ex = buffer.readf32(buf_st_end, 0)
+    local ey = buffer.readf32(buf_st_end, 4)
+    local ez = buffer.readf32(buf_st_end, 8)
+    local nx = buffer.readf32(buf_st_norm, 0)
+    local ny = buffer.readf32(buf_st_norm, 4)
+    local nz = buffer.readf32(buf_st_norm, 8)
+    if ex ~= ex or ey ~= ey or ez ~= ez or nx ~= nx or ny ~= ny or nz ~= nz then
+        return nil
+    end
+    if math.abs(nz) >= 0.35 or math.sqrt(nx * nx + ny * ny) < 0.85 then
+        return nil
+    end
+    local dist = Sim.vec3_len(ex - bx, ey - by, ez - bz)
+    if dist < 0.25 or dist > max_dist then
+        return nil
+    end
+    return { dist = dist, nx = nx, ny = ny, nz = nz }
 end
 
 local function step_parked_oppressors(ped: string, current_veh: string?, step_dt: number)
@@ -1648,8 +1788,8 @@ local function scan_lockon_candidates(
         consider(state.lock_target.handle, state.lock_target.kind)
     end
 
-    local probe_dists = { 45.0, 110.0, 195.0 }
-    local probe_radii = { 48.0, 72.0, 95.0 }
+    local probe_dists = { 50.0, 130.0, 235.0 }
+    local probe_radii = { 55.0, 85.0, 110.0 }
 
     for i, dist in ipairs(probe_dists) do
         local px = bx + fx * dist
@@ -1778,10 +1918,13 @@ local function fire_active_weapon(ped: string, bike: string, yaw_rad: number, bx
             return
         end
         state.weapon_cooldown_s = cfg.mg_cooldown_s
-        local sx = bx + fx * 2.0
-        local sy = by + fy * 2.0
-        local sz = bz + fz * 2.0 + 0.25
-        local range = 140.0
+        state.mg_barrel_toggle = not state.mg_barrel_toggle
+        local rx, ry, _ = Sim.right_from_yaw(yaw_rad)
+        local lat = if state.mg_barrel_toggle then 0.14 else -0.14
+        local sx = bx + fx * 1.8 + rx * lat
+        local sy = by + fy * 1.8 + ry * lat
+        local sz = bz + fz * 1.8 + 0.25
+        local range = 150.0
         local ex = sx + fx * range
         local ey = sy + fy * range
         local ez = sz + fz * range
@@ -1804,30 +1947,66 @@ local function fire_active_weapon(ped: string, bike: string, yaw_rad: number, bx
             260.0,
             false
         )
-        -- Explosive cannon impact along forward ray (35m or nearest candidate/ground)
-        local ix, iy, iz = sx + fx * 38.0, sy + fy * 38.0, sz + fz * 38.0
-        if state.lock_target ~= nil then
-            ix, iy, iz = state.lock_target.x, state.lock_target.y, state.lock_target.z
-        else
-            local gz = probe_ground_z(ix, iy, iz)
-            if gz ~= nil and iz < gz + 1.5 then
-                iz = gz + 0.2
+        -- Real 150m LOS impact probe for explosive rounds (falls back to lock_target if aimed near a locked target)
+        local has_impact = false
+        local ix, iy, iz = ex, ey, ez
+        local ok_s, handle = pcall(
+            vise.native.call,
+            "SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE",
+            "v3,v3,i32,h,i32->i32",
+            sx,
+            sy,
+            sz,
+            ex,
+            ey,
+            ez,
+            31,
+            bike,
+            4
+        )
+        if ok_s and type(handle) == "number" and handle ~= 0 then
+            buffer.writei32(buf_st_hit, 0, 0)
+            local ok_r, status = pcall(
+                vise.native.call,
+                "SHAPETEST::GET_SHAPE_TEST_RESULT",
+                "i32,buf,buf,buf,buf,b->u32",
+                handle,
+                buf_st_hit,
+                buf_st_end,
+                buf_st_norm,
+                buf_st_ent,
+                false
+            )
+            if ok_r and status == 2 and buffer.readi32(buf_st_hit, 0) ~= 0 then
+                local hx = buffer.readf32(buf_st_end, 0)
+                local hy = buffer.readf32(buf_st_end, 4)
+                local hz = buffer.readf32(buf_st_end, 8)
+                if hx == hx and hy == hy and hz == hz then
+                    ix, iy, iz = hx, hy, hz
+                    has_impact = true
+                end
             end
         end
-        pcall(
-            vise.native.call,
-            "FIRE::ADD_OWNED_EXPLOSION",
-            "h,v3,i32,f32,b,b,f32->",
-            ped,
-            ix,
-            iy,
-            iz,
-            EXP_TAG_VEHICLE_BULLET,
-            0.85,
-            true,
-            false,
-            0.25
-        )
+        if not has_impact and state.lock_target ~= nil then
+            ix, iy, iz = state.lock_target.x, state.lock_target.y, state.lock_target.z
+            has_impact = true
+        end
+        if has_impact then
+            pcall(
+                vise.native.call,
+                "FIRE::ADD_OWNED_EXPLOSION",
+                "h,v3,i32,f32,b,b,f32->",
+                ped,
+                ix,
+                iy,
+                iz,
+                EXP_TAG_VEHICLE_BULLET,
+                0.85,
+                true,
+                false,
+                0.25
+            )
+        end
         emit_action("fire_mg", "Explosive MG")
         return
     end
@@ -1842,10 +2021,12 @@ local function fire_active_weapon(ped: string, bike: string, yaw_rad: number, bx
         fire_fx, fire_fy, fire_fz = Sim.vec3_normalize(lead.x - bx, lead.y - by, lead.z - bz)
     end
 
+    local prx, pry, _ = Sim.right_from_yaw(yaw_rad)
+    local pod_lat = if state.missile_pod_toggle then 0.28 else -0.28
     local ok_m = Sim.spawn_missile(
         state,
         cfg,
-        { x = bx, y = by, z = bz },
+        { x = bx + prx * pod_lat, y = by + pry * pod_lat, z = bz },
         { x = fire_fx, y = fire_fy, z = fire_fz },
         { x = bvx, y = bvy, z = bvz },
         target_handle,
@@ -2147,7 +2328,8 @@ local function build_vise_menu_json(): string
         { id = "cm_mode", label = "Countermeasures: " .. cfg.countermeasure_mode, description = "Switch FLARES vs CHAFF jammer.", kind = "action" },
         { id = "reload", label = "Reload Missiles (R)", description = "Refill the 20-missile magazine.", kind = "action" },
         { id = "hover_sink", label = string.format("Mid-Air Hover Sink: %.2f m/s", cfg.air_sink_mps), description = "Cycle slow descent speed when hovering high in mid-air.", kind = "action" },
-        { id = "hover_height", label = string.format("Hover Height: %.1f m", cfg.hover_height_m), description = "Cycle ground-cushion target height.", kind = "action" },
+        { id = "hover_height", label = string.format("Hover Height: %.2f m", cfg.hover_height_m), description = "Cycle ground-cushion target height.", kind = "action" },
+        { id = "wall_hover", label = "Wall Hover & Upside-Down", description = "Hover vertically up skyscrapers and peel off into inverted flight.", kind = "toggle", value = cfg.wall_hover },
         { id = "speed_preset", label = "Speed: " .. Sim.speed_preset_label(cfg), description = "Cycle speed profile (GTA Online / Fast / Chill).", kind = "action" },
         { id = "animated_wings", label = "Animated Wings & Fins", description = "Expand wings outward in flight and retract when parked or braking.", kind = "toggle", value = cfg.animated_wings },
         { id = "infinite_missiles", label = "Infinite Missiles", description = "Unlimited Oppressor missile ammo.", kind = "toggle", value = cfg.infinite_missiles },
@@ -2229,6 +2411,10 @@ local function poll_vise_menu()
         menu_dirty = true
     elseif id == "hover_height" then
         Sim.cycle_hover_height(cfg)
+        pending_save = true
+        menu_dirty = true
+    elseif id == "wall_hover" and cmd.kind == "toggle" then
+        cfg.wall_hover = cmd.value
         pending_save = true
         menu_dirty = true
     elseif id == "speed_preset" then
@@ -2433,6 +2619,9 @@ vise.on_tick(function(dt: number)
             end
             state.flight_active = false
             state.flight_yaw_rad = nil
+            state.wall_active = false
+            state.inverted = false
+            state.invert_hold_s = 0.0
             was_riding_oppressor = false
             close_wheel(false, nil, nil)
             wheel_cancelled = false
@@ -2481,12 +2670,18 @@ vise.on_tick(function(dt: number)
         state.airborne = false
         state.altitude_agl = 0.0
         state.flight_yaw_rad = nil
+        state.wall_active = false
+        state.inverted = false
+        state.invert_hold_s = 0.0
     end
 
     if mount_grace_ticks == 0 and was_riding_oppressor and not riding_oppressor then
-        pcall(vise.native.call, "PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE", "h,i32->", ped, 0)
+        set_rider_stunt_protection(ped, false)
         state.flight_active = false
         state.flight_yaw_rad = nil
+        state.wall_active = false
+        state.inverted = false
+        state.invert_hold_s = 0.0
         state.jet_heat = 0.0
     end
 
@@ -2563,6 +2758,10 @@ vise.on_tick(function(dt: number)
             configure_oppressor_bike(current_veh, ped)
             ui_status_text = "Flight / Hover ENGAGED"
         else
+            set_rider_stunt_protection(ped, false)
+            state.wall_active = false
+            state.inverted = false
+            state.invert_hold_s = 0.0
             ui_status_text = "Ground Mode"
         end
         emit_action("flight_toggle", if state.flight_active then "ON" else "OFF")
@@ -2835,7 +3034,7 @@ vise.on_tick(function(dt: number)
     local want_boost = (not wheel_open and not wheel_block_e)
         and (vise.input.just_pressed("E") or (pad_on and vise.input.pad_just_pressed("LS")))
 
-    local boost_triggered, boost_active = Sim.step_boost(state, cfg, step_dt, math.abs(throttle) > 0.1, want_boost, airbrake)
+    local boost_triggered, boost_active = Sim.step_boost(state, cfg, step_dt, math.abs(throttle) > 0.55, want_boost, airbrake)
     if boost_triggered then
         pcall(vise.native.call, "GRAPHICS::_PLAY_ANIMPOSTFX_STACKHASH", "u32->", POSTFX_BOOST_PUSH)
         boost_postfx_active = true
@@ -2843,12 +3042,16 @@ vise.on_tick(function(dt: number)
     elseif not boost_active and boost_postfx_active then
         stop_boost()
     end
-    step_engine_audio(bx, by, bz, throttle, boost_active, boost_triggered)
+    step_engine_audio(bx, by, bz, throttle, boost_active, boost_triggered, airbrake)
     step_thruster_lights(current_veh, step_dt, throttle, boost_active)
 
     if state.flight_active then
+        set_rider_stunt_protection(ped, true)
         pcall(vise.native.call, "VEHICLE::SET_VEHICLE_GRAVITY", "h,b->", current_veh, false)
-        local gz = probe_ground_z(bx, by, bz)
+        local gz, gnx, gny, gnz = probe_surface(bx, by, bz)
+        local wall_probe = probe_wall_surface(current_veh, bx, by, bz, yaw_rad)
+        local prev_wall = state.wall_active
+        local prev_inv = state.inverted
         local out = Sim.step_flight(
             state,
             cfg,
@@ -2870,10 +3073,26 @@ vise.on_tick(function(dt: number)
                 roll_rad = roll_rad,
                 yaw_rad = yaw_rad,
                 ground_z = gz,
+                ground_nx = gnx,
+                ground_ny = gny,
+                ground_nz = gnz,
+                wall = wall_probe,
             },
             boost_active,
             boost_triggered
         )
+        if state.wall_active ~= prev_wall then
+            emit_action("wall_hover", if state.wall_active then "on" else "off")
+            if state.wall_active then
+                ui_status_text = "Wall Hover! Climb + gas to flip upside-down"
+            end
+        end
+        if state.inverted ~= prev_inv then
+            emit_action("inverted_flight", if state.inverted then "on" else "off")
+            if state.inverted then
+                ui_status_text = "Upside-Down! Hold gas + stick forward to balance (auto-rights when released)"
+            end
+        end
         -- GTA VI 1.0.2.1 SET_ENTITY_ROTATION zeroes vehicle velocity, so rotate FIRST and apply velocity SECOND!
         pcall(
             vise.native.call,
@@ -2915,16 +3134,25 @@ vise.on_tick(function(dt: number)
         ui_altitude_agl = if gz ~= nil then math.max(0.0, bz - gz) else 0.0
     end
 
+    local reverse_flare = if state.flight_active
+        and not airbrake
+        and not state.wall_active
+        and not state.inverted
+        and math.abs(throttle) <= 0.05
+        and climb > 0.05
+        then climb
+        else 0.0
     local wing_pose = Sim.step_wing_anim(
         state,
         cfg,
         step_dt,
         state.flight_active or ui_speed_mps > 2.0,
-        state.airborne,
+        state.wings_deployed,
         ui_speed_mps,
         airbrake,
         boost_active,
-        steer
+        steer,
+        reverse_flare
     )
     if attached_parts[current_veh] ~= nil then
         apply_wing_pose_to_bike(current_veh, wing_pose, false)
@@ -3000,7 +3228,7 @@ vise.on_tick(function(dt: number)
     ui_boost_charge = state.boost_charge
     ui_boost_active = boost_active
     ui_flight_active = state.flight_active
-    ui_drive_mode = if not state.flight_active then "GROUND" elseif state.airborne then "FLIGHT" else "HOVER"
+    ui_drive_mode = if not state.flight_active then "GROUND" elseif state.wall_active then "WALL HOVER" elseif state.inverted then "INVERTED" elseif state.airborne then "FLIGHT" else "HOVER"
     ui_weapon_mode = state.weapon_mode
     ui_missiles_ammo = state.missiles_ammo
     ui_max_missiles = cfg.max_missiles
@@ -3601,9 +3829,15 @@ vise.ui.on_menu(function()
             pending_save = true
         end
 
-        local new_hover, ch_hover = vise.ui.slider_float("Hover Height (m)", cfg.hover_height_m, 0.8, 4.0)
+        local new_hover, ch_hover = vise.ui.slider_float("Hover Height (m)", cfg.hover_height_m, 0.65, 3.0)
         if ch_hover then
             cfg.hover_height_m = new_hover
+            pending_save = true
+        end
+
+        local new_wall, ch_wall = vise.ui.checkbox("Wall Hover & Upside-Down Glitch", cfg.wall_hover)
+        if ch_wall then
+            cfg.wall_hover = new_wall
             pending_save = true
         end
 

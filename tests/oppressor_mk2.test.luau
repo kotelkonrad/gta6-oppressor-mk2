@@ -447,7 +447,6 @@ T.test("dismount parks Oppressor Mk II upright with hidden donor and remount res
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)
-
 T.test("speed cap follows altitude and X ground mode preserves vertical velocity and normal driving", function()
     local bike = 208
     local road_mps = 208.7 / 3.6
@@ -528,7 +527,6 @@ T.test("homing requires a live enemy or another player inside a vehicle", functi
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)
-
 T.test("homing ignores civilians and players on foot but recognizes hostile NPCs and police pursuit", function()
     setup_base_world()
     T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", 210)
@@ -567,7 +565,6 @@ T.test("homing ignores civilians and players on foot but recognizes hostile NPCs
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)
-
 T.test("a launched missile permanently drops tracking when its vehicle is vacated", function()
     setup_base_world()
     T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", 211)
@@ -583,7 +580,6 @@ T.test("a launched missile permanently drops tracking when its vehicle is vacate
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)
-
 T.test("A brakes and descends, LS alone fires once, braking cancels boost", function()
     setup_base_world()
     T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", 212)
@@ -652,7 +648,6 @@ T.test("A brakes and descends, LS alone fires once, braking cancels boost", func
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)
-
 T.test("riding suppresses ped guns/wheel, RB fires instead of LB, and TAB/RS toggles auto-lock vs crosshair", function()
     local BIKE_AIM = 212
     setup_base_world()
@@ -720,7 +715,6 @@ T.test("riding suppresses ped guns/wheel, RB fires instead of LB, and TAB/RS tog
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)
-
 T.test("mounts animated wings/fins, swaps paint live, restricts Terrorbyte loadouts, and cleans all 5 objects", function()
     local BIKE_MOD = 213
     setup_base_world()
@@ -815,7 +809,11 @@ T.test("mounts animated wings/fins, swaps paint live, restricts Terrorbyte loado
     end
     T.equal(last_loadout, "STANDARD_MG")
 
-    -- Revert loadout to ALL and restore cleanly
+    -- Revert loadout to ALL and paint to black, then restore cleanly
+    for _ = 1, 13 do
+        vise.events.emit("oppressor_mk2:cycle_paint")
+        T.wait(20)
+    end
     vise.events.emit("oppressor_mk2:cycle_loadout")
     vise.events.emit("vise.mods.restore_all")
     T.wait(80)
@@ -864,7 +862,6 @@ T.test("RT drives straight without donor steering contamination or heading jitte
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)
-
 T.test("Lazer weapon wheel (LB/Tab hold): slowmo, camera lock, ITEMS tab, UNARMED safety, and L1+Right guard", function()
     local BIKE_WHEEL = 215
     setup_base_world()
@@ -996,7 +993,6 @@ T.test("Lazer weapon wheel (LB/Tab hold): slowmo, camera lock, ITEMS tab, UNARME
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)
-
 T.test("parked Oppressor anchors XY, freezes on ground, unfreezes on remount, and renders visible Flares & Chaff", function()
     local BIKE_PARK_CM = 216
     setup_base_world()
@@ -1075,6 +1071,299 @@ T.test("parked Oppressor anchors XY, freezes on ground, unfreezes on remount, an
     local unfrz_calls = T.calls("ENTITY::FREEZE_ENTITY_POSITION", "h,b")
     T.equal(unfrz_calls[#unfrz_calls][1], BIKE_PARK_CM)
     T.equal(unfrz_calls[#unfrz_calls][2], false, "expected bike to unfreeze immediately when player approaches/enters")
+
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+end)
+T.test("without RT/W gas bike hugs ground with retracted wings; gas and climb lifts off and extends wings", function()
+    local BIKE_GATED = 761
+    setup_base_world()
+    T.fake("STREAMING::IS_MODEL_VALID", "b", true)
+    T.fake("STREAMING::HAS_MODEL_LOADED", "b", true)
+    T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "b", true)
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 0.0, 0.0, 10.9)
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_GATED)
+    T.fake("VISE::_CREATE_OBJECT", "i32", 1)
+
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 401, 402, 403, 404, 405 })
+    T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
+        tonumber(vise.mm3_64("pulsebike")), -- begin_attach_shell is_vehicle_model_name
+        tonumber(vise.mm3_64("oppressor2_shell")),
+        tonumber(vise.mm3_64("oppressor2_wing_l")),
+        tonumber(vise.mm3_64("oppressor2_wing_r")),
+        tonumber(vise.mm3_64("oppressor2_fins_l")),
+        tonumber(vise.mm3_64("oppressor2_fins_r")),
+    })
+
+    T.press("F6")
+    T.wait(800)
+    T.logged("attached 3D shell oppressor2_shell")
+
+    -- 1. Hold RT=1.0 on ground hover (z=10.9) -> forward thrust while upper left wing stays retracted (positive X)
+    local att0 = #T.calls("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32")
+    T.fake("ENTITY::GET_ENTITY_SPEED_VECTOR", "v3", 0.0, 25.0, 0.0)
+    T.pad_axis("RT", 1.0)
+    T.wait(140)
+    local vels_ground = T.calls("ENTITY::SET_ENTITY_VELOCITY", "h,v3")
+    T.truthy(vels_ground[#vels_ground][2].y > 0.5, "expected RT forward velocity on ground hover")
+    local att_ground = T.calls("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32")
+    local saw_outward_on_ground = false
+    for i = att0 + 1, #att_ground do
+        local ac = att_ground[i]
+        if ac[1] == 404 and ac[4].x < 0.0 then
+            saw_outward_on_ground = true
+        end
+    end
+    T.equal(saw_outward_on_ground, false, "upper wings must remain retracted while hugging ground")
+
+    -- 2. Hold RT=1.0 + LY=-1.0 -> climbs (+Z), then once lifted away from ground (6m AGL) wings extend outward
+    T.pad_axis("LY", -1.0)
+    T.wait(100)
+    local vels_climb = T.calls("ENTITY::SET_ENTITY_VELOCITY", "h,v3")
+    T.truthy(vels_climb[#vels_climb][2].z > 1.0, "expected positive climb velocity when holding RT + stick back")
+
+    local att_before_air = #T.calls("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32")
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 0.0, 0.0, 16.0)
+    T.wait(220)
+    T.pad_axis("RT", 0.0)
+    T.pad_axis("LY", 0.0)
+
+    local att_air = T.calls("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32")
+    local saw_extended_in_air = false
+    for i = att_before_air + 1, #att_air do
+        local ac = att_air[i]
+        if ac[1] == 404 and ac[4].x < -0.05 then
+            saw_extended_in_air = true
+            break
+        end
+    end
+    T.truthy(saw_extended_in_air, "expected upper wings to extend outward once lifted away from ground")
+
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+end)
+
+T.test("skyscraper vertical wall-hover, upside-down flight glitch, and anti-knockoff protection", function()
+    local BIKE_WALL = 762
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_WALL)
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 0.0, 0.0, 15.0)
+    T.fake_out_buf("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", 3, "f32", 0.0)
+    T.fake("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", "i32", 99)
+    T.fake("SHAPETEST::GET_SHAPE_TEST_RESULT", "u32", 2)
+    T.fake_out_buf("SHAPETEST::GET_SHAPE_TEST_RESULT", 2, "i32", 1)
+    T.fake_out_buf("SHAPETEST::GET_SHAPE_TEST_RESULT", 3, "v3", 0.0, 1.3, 15.0)
+    T.fake_out_buf("SHAPETEST::GET_SHAPE_TEST_RESULT", 4, "v3", 0.0, -1.0, 0.0)
+
+    T.press("F6")
+    T.wait(60)
+
+    local ko_calls = T.calls("PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE", "h,i32")
+    T.truthy(#ko_calls >= 1 and ko_calls[#ko_calls][2] == 1, "expected anti-knockoff enabled while mounted")
+    local pcf_calls = T.calls("PED::SET_PED_CONFIG_FLAG", "h,i32,b")
+    local saw_upside_safe = false
+    for _, pc in ipairs(pcf_calls) do
+        if pc[2] == 37 and pc[3] == false then
+            saw_upside_safe = true
+            break
+        end
+    end
+    T.truthy(saw_upside_safe, "expected PCF_CanActivateRagdollWhenVehicleUpsideDown disabled during flight")
+
+    -- 1. Hold W into skyscraper wall -> enters WALL HOVER with vertical nose-up pitch & upward thrust
+    T.clear_events()
+    T.hold("W")
+    T.wait(220)
+    local wall_on = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "wall_hover" and ev.payload.detail == "on" then
+            wall_on = true
+        end
+    end
+    T.truthy(wall_on, "expected wall_hover on event when riding up vertical wall")
+    local wall_rots = T.calls("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b")
+    local wall_vels = T.calls("ENTITY::SET_ENTITY_VELOCITY", "h,v3")
+    T.truthy(wall_rots[#wall_rots][2].x > 1.0, "expected steep nose-up pitch along skyscraper wall")
+    T.truthy(wall_vels[#wall_vels][2].z > 5.0, "expected upward climb velocity along vertical wall")
+
+    -- 2. Hold W + LSHIFT on wall -> rolls smoothly into INVERTED flight!
+    T.clear_events()
+    T.hold("LSHIFT")
+    T.wait(520)
+    T.release("LSHIFT")
+    T.release("W")
+    local inv_on = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "inverted_flight" and ev.payload.detail == "on" then
+            inv_on = true
+        end
+    end
+    T.truthy(inv_on, "expected inverted_flight on event after sustained W + LSHIFT peel on wall")
+    local inv_rots = T.calls("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b")
+    T.truthy(math.abs(inv_rots[#inv_rots][2].y) > 2.5, "expected upside-down roll (~pi) in inverted glitch flight")
+    local inv_vels = T.calls("ENTITY::SET_ENTITY_VELOCITY", "h,v3")
+    T.truthy(inv_vels[#inv_vels][2].y < -1.0, "expected wall peel with W held to fly away from North wall")
+
+    -- 3. Release controls while airborne -> automatically self-rights back to upright flight
+    T.clear_events()
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 0.0, 10.0, 30.0)
+    T.wait(850)
+    local inv_off = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "inverted_flight" and ev.payload.detail == "off" then
+            inv_off = true
+        end
+    end
+    T.truthy(inv_off, "expected releasing controls upside down to automatically self-right")
+    local rec_rots = T.calls("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b")
+    T.truthy(math.abs(rec_rots[#rec_rots][2].y) < 0.8, "expected automatic roll recovery back upright")
+
+    -- 5. Restore -> anti-knockoff & upside-down ragdoll protection must reset to default
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+    local ko_after = T.calls("PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE", "h,i32")
+    T.equal(ko_after[#ko_after][2], 0, "expected anti-knockoff restored on restore_all")
+    local pcf_after = T.calls("PED::SET_PED_CONFIG_FLAG", "h,i32,b")
+    local saw_upside_restored = false
+    for i = #pcf_calls + 1, #pcf_after do
+        if pcf_after[i][2] == 37 and pcf_after[i][3] == true then
+            saw_upside_restored = true
+            break
+        end
+    end
+    T.truthy(saw_upside_restored, "expected PCF_CanActivateRagdollWhenVehicleUpsideDown restored")
+end)
+
+T.test("hovers over water surface via WATER::GET_WATER_HEIGHT and aligns pitch to terrain slopes", function()
+    local BIKE_ENV = 763
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_ENV)
+    -- Seafloor at z=0.0 while water surface is at z=12.0; bike at z=12.2 needs hover lift toward 12.9
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 0.0, 0.0, 12.2)
+    T.fake_out_buf("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", 3, "f32", 0.0)
+    T.fake_out_buf("WATER::GET_WATER_HEIGHT", 3, "f32", 12.0)
+    T.fake("WATER::GET_WATER_HEIGHT", "b", true)
+
+    T.press("F6")
+    T.wait(120)
+    local vels_water = T.calls("ENTITY::SET_ENTITY_VELOCITY", "h,v3")
+    T.truthy(#vels_water >= 1 and vels_water[#vels_water][2].z > 0.2, "expected upward hover lift over water surface instead of sinking to seafloor")
+
+    -- Disable water and test ramp/slope normal pitch alignment near ground hover (z=10.9 over ground z=10.0)
+    T.fake("WATER::GET_WATER_HEIGHT", "b", false)
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 0.0, 0.0, 10.9)
+    T.fake_out_buf("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", 3, "f32", 10.0)
+    T.fake_out_buf("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", 4, "v3", 0.0, -0.35, 0.936)
+    T.wait(200)
+    local rots_slope = T.calls("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b")
+    T.truthy(#rots_slope >= 1 and rots_slope[#rots_slope][2].x > 0.12, "expected bike nose pitch to follow upward terrain slope normal")
+
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+end)
+
+T.test("stick-back without gas gently reverses and flares upper winglets; handbrake locks climb", function()
+    local BIKE_REV = 764
+    setup_base_world()
+    T.fake("STREAMING::IS_MODEL_VALID", "b", true)
+    T.fake("STREAMING::HAS_MODEL_LOADED", "b", true)
+    T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "b", true)
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 0.0, 0.0, 10.9)
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_REV)
+    T.fake("VISE::_CREATE_OBJECT", "i32", 1)
+
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 501, 502, 503, 504, 505 })
+    T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
+        tonumber(vise.mm3_64("pulsebike")),
+        tonumber(vise.mm3_64("oppressor2_shell")),
+        tonumber(vise.mm3_64("oppressor2_wing_l")),
+        tonumber(vise.mm3_64("oppressor2_wing_r")),
+        tonumber(vise.mm3_64("oppressor2_fins_l")),
+        tonumber(vise.mm3_64("oppressor2_fins_r")),
+    })
+
+    T.press("F6")
+    T.wait(800)
+    T.logged("attached 3D shell oppressor2_shell")
+
+    local att0 = #T.calls("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32")
+    local vel0 = #T.calls("ENTITY::SET_ENTITY_VELOCITY", "h,v3")
+    T.pad_axis("LY", -1.0)
+    T.wait(160)
+    T.pad_axis("LY", 0.0)
+    local vels_nogas = T.calls("ENTITY::SET_ENTITY_VELOCITY", "h,v3")
+    T.truthy(#vels_nogas > vel0)
+    T.truthy(vels_nogas[#vels_nogas][2].z <= 0.35, "without RT gas, pulling stick back must not climb")
+    T.truthy(vels_nogas[#vels_nogas][2].y < -0.05, "without RT/SPACE, pulling stick back must drift gently backward")
+    local att_rev = T.calls("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32")
+    local saw_partial_flare = false
+    for i = att0 + 1, #att_rev do
+        local ac = att_rev[i]
+        if ac[1] == 504 and ac[4].x < 0.14 and ac[4].x >= 0.0 then
+            saw_partial_flare = true
+            break
+        end
+    end
+    T.truthy(saw_partial_flare, "expected stick-back gentle reverse to flare upper winglets partway outward")
+
+    local vel_hb0 = #vels_nogas
+    T.hold("SPACE")
+    T.pad_axis("LY", -1.0)
+    T.wait(80)
+    T.release("SPACE")
+    T.pad_axis("LY", 0.0)
+    local vels_hb = T.calls("ENTITY::SET_ENTITY_VELOCITY", "h,v3")
+    T.truthy(#vels_hb > vel_hb0)
+    T.truthy(vels_hb[#vels_hb][2].z <= 0.35, "with handbrake held, pulling stick back must not climb")
+    T.truthy(math.abs(vels_hb[#vels_hb][2].y) <= 0.05, "with handbrake held, stick back must lock/brake instead of reversing")
+
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+end)
+
+T.test("explosive cannon hits SHAPETEST target at raycast point and half-throttle RT recharges boost", function()
+    local BIKE_POLISH = 765
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_POLISH)
+    T.press("F6")
+    T.wait(60)
+
+    -- 1. Switch to EXPLOSIVE_MG and verify SHAPETEST hit spawns explosion at hit coords (95m) vs no explosion on sky miss
+    T.press("Q")
+    T.wait(40)
+    T.press("Q")
+    T.wait(40)
+
+    T.fake("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", "i32", 77)
+    T.fake("SHAPETEST::GET_SHAPE_TEST_RESULT", "u32", 2)
+    T.fake_out_buf("SHAPETEST::GET_SHAPE_TEST_RESULT", 2, "i32", 1)
+    T.fake_out_buf("SHAPETEST::GET_SHAPE_TEST_RESULT", 3, "v3", 0.0, 95.0, 12.0)
+
+    T.press("LMB")
+    T.wait(60)
+    local exp_hit = T.calls("FIRE::ADD_OWNED_EXPLOSION", "h,v3,i32,f32,b,b,f32")
+    T.equal(#exp_hit, 1, "expected explosive cannon hit at raycast impact")
+    T.equal(exp_hit[1][3], 19) -- EXP_TAG_VEHICLE_BULLET
+    T.near(exp_hit[1][2].y, 95.0, 0.1)
+
+    -- Wait past 0.25s cannon cooldown, fake miss (hit=0), shoot open sky -> zero phantom explosion
+    T.wait(300)
+    T.fake_out_buf("SHAPETEST::GET_SHAPE_TEST_RESULT", 2, "i32", 0)
+    T.press("LMB")
+    T.wait(60)
+    local exp_miss = T.calls("FIRE::ADD_OWNED_EXPLOSION", "h,v3,i32,f32,b,b,f32")
+    T.equal(#exp_miss, 1, "aiming explosive cannon into empty sky must not detonate in thin air")
+
+    -- 2. Half-throttle trigger (RT=0.40 < 0.55) allows boost recharge while moving
+    T.pad_press("LS")
+    T.wait(60)
+    T.equal(#T.calls("GRAPHICS::_PLAY_ANIMPOSTFX_STACKHASH", "u32"), 1)
+    T.pad_axis("RT", 0.40)
+    T.wait(4300)
+    T.pad_axis("RT", 0.0)
+    T.pad_press("LS")
+    T.wait(60)
+    T.equal(#T.calls("GRAPHICS::_PLAY_ANIMPOSTFX_STACKHASH", "u32"), 2, "easing RT below 55% must recharge boost for a second pulse")
 
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
