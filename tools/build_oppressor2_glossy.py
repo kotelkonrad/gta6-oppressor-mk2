@@ -289,6 +289,22 @@ def main():
             zdr_path = os.path.join(args.out, 'addon', variant_name + '.zdr')
             write_bytes(zdr_path, zdr_bytes, f'MATTE animated part paint={swatch} ({len(zdr_bytes)} bytes)')
             all_models.append(variant_name)
+        for _liv_shell, liv_id in LIVERY_VARIANTS:
+            variant_name = f'{part_name}_liv_{liv_id}'
+            liv_part_objs = [
+                os.path.join(prep_dir, f'{part_name}_liv_{liv_id}.obj'),
+                os.path.join(prep_dir, f'{part_name}_liv_{liv_id}_lod1.obj'),
+            ]
+            liv_part_objs = [p for p in liv_part_objs if os.path.isfile(p)]
+            if not liv_part_objs:
+                raise SystemExit(f'missing livery OBJs for {variant_name}')
+            zdr_bytes = compile_glossy_zdr(
+                donor_bytes, body_shader, has_glass_shader, liv_part_objs, (4, 1),
+                drawable_write, read_obj, obj_materials, finish='glossy',
+            )
+            zdr_path = os.path.join(args.out, 'addon', variant_name + '.zdr')
+            write_bytes(zdr_path, zdr_bytes, f'GLOSSY animated part livery={liv_id} ({len(zdr_bytes)} bytes)')
+            all_models.append(variant_name)
 
     for part_name, rel_objs in STATIC_ADDON_PARTS:
         part_objs = [os.path.join(prep_dir, r) for r in rel_objs if os.path.isfile(os.path.join(prep_dir, r))]

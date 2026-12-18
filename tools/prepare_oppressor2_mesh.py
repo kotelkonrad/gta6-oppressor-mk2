@@ -317,12 +317,16 @@ def convert_mesh_parts(gltf, bin_data, mesh_idx, z_offset=0.0):
         else:
             shift_x, shift_z = 0.0, 0.0
 
-        def add_v(p, n, jv):
+        def shift_pos(p, jv):
             px, py, pz = p[0] + shift_x, p[1], p[2] + shift_z
             if part == 'fins_l' and jv not in (38, 40):
                 px = min(-0.02, px + 0.12)
             elif part == 'fins_r' and jv not in (37, 39):
                 px = max(0.02, px - 0.12)
+            return (px, py, pz)
+
+        def add_v(p, n, jv):
+            px, py, pz = shift_pos(p, jv)
             key = (round(px, 5), round(py, 5), round(pz, 5), round(n[0], 3), round(n[1], 3), round(n[2], 3))
             vid = verts_map.get(key)
             if vid is None:
@@ -356,12 +360,38 @@ def convert_mesh_parts(gltf, bin_data, mesh_idx, z_offset=0.0):
 
         out_parts[part] = (positions, normals, tris_by_mat)
 
-    body_chassis_uv_tris = [
-        (t[0], t[1], t[2], t[3], t[4], t[5], t[10], t[11], t[12])
-        for ti, t in enumerate(raw_tris)
-        if tri_part[ti] == 'body' and t[6] == 'chassis'
-    ]
-    return out_parts, body_chassis_uv_tris
+    part_uv_tris = {}
+    for part in PARTS:
+        if part == 'wing_l':
+            sx, sz = +WING_HINGE_X, -WING_HINGE_Z
+        elif part == 'wing_r':
+            sx, sz = -WING_HINGE_X, -WING_HINGE_Z
+        else:
+            sx, sz = 0.0, 0.0
+
+        def shifted_p(p, jv):
+            px, py, pz = p[0] + sx, p[1], p[2] + sz
+            if part == 'fins_l' and jv not in (38, 40):
+                px = min(-0.02, px + 0.12)
+            elif part == 'fins_r' and jv not in (37, 39):
+                px = max(0.02, px - 0.12)
+            return (px, py, pz)
+
+        uv_list = []
+        for ti, t in enumerate(raw_tris):
+            if tri_part[ti] != part:
+                continue
+            if part in ('fins_l', 'fins_r') or t[6] == 'chassis':
+                uv_list.append((
+                    shifted_p(t[0], t[7]),
+                    shifted_p(t[1], t[8]),
+                    shifted_p(t[2], t[9]),
+                    t[3], t[4], t[5],
+                    t[10], t[11], t[12],
+                ))
+        part_uv_tris[part] = uv_list
+
+    return out_parts, part_uv_tris
 
 
 def subdivide_chassis_tris(chassis_tris, max_edge=0.068, max_tris=12500):
@@ -437,11 +467,11 @@ def sample_png_uv(img_tuple, u, v, contrast=1.0):
     return (r, g, b)
 
 
-def eval_livery_material(livery_id, tri, textures):
+def eval_livery_material(livery_id, tri, textures, eval_offset=(0.0, 0.0, 0.0)):
     p0, p1, p2, _n0, _n1, _n2, uv0, uv1, uv2 = tri
-    cx = (p0[0] + p1[0] + p2[0]) / 3.0
-    cy = (p0[1] + p1[1] + p2[1]) / 3.0
-    cz = (p0[2] + p1[2] + p2[2]) / 3.0
+    cx = (p0[0] + p1[0] + p2[0]) / 3.0 - eval_offset[0]
+    cy = (p0[1] + p1[1] + p2[1]) / 3.0 - eval_offset[1]
+    cz = (p0[2] + p1[2] + p2[2]) / 3.0 - eval_offset[2]
     cu = (uv0[0] + uv1[0] + uv2[0]) / 3.0
     cv = (uv0[1] + uv1[1] + uv2[1]) / 3.0
 
@@ -532,8 +562,8 @@ def write_obj(out_path, positions, normals, tris_by_mat):
                 f.write(f'f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}\n')
 
 
-def build_livery_body_parts(base_body_part, chassis_uv_tris, livery_id, textures, max_tris):
-    base_pos, base_nrm, base_tris_by_mat = base_body_part
+def build_livery_part(base_part, chassis_uv_tris, livery_id, textures, max_tris, max_edge=0.068, eval_offset=(0.0, 0.0, 0.0)):
+    base_pos, base_nrm, base_tris_by_mat = base_part
     verts_map = {}
     positions = []
     normals = []
@@ -561,9 +591,9 @@ def build_livery_body_parts(base_body_part, chassis_uv_tris, livery_id, textures
             if va != vb and vb != vc and va != vc:
                 dst.append((va, vb, vc))
 
-    sub_tris = subdivide_chassis_tris(chassis_uv_tris, max_edge=0.068, max_tris=max_tris)
+    sub_tris = subdivide_chassis_tris(chassis_uv_tris, max_edge=max_edge, max_tris=max_tris)
     for tri in sub_tris:
-        mat_name = eval_livery_material(livery_id, tri, textures)
+        mat_name = eval_livery_material(livery_id, tri, textures, eval_offset=eval_offset)
         va = add_v(tri[0], tri[3])
         vb = add_v(tri[1], tri[4])
         vc = add_v(tri[2], tri[5])
@@ -848,13 +878,13 @@ def main():
     }
     written = []
     summary = {'meshes': {}}
-    body_cache = {}
+    part_cache = {}
     for mesh_idx, suffix in lod_meshes:
         if mesh_idx >= len(gltf['meshes']):
             continue
-        parts, body_uv_tris = convert_mesh_parts(gltf, bin_data, mesh_idx, z_offset=args.z_offset)
+        parts, part_uv_tris = convert_mesh_parts(gltf, bin_data, mesh_idx, z_offset=args.z_offset)
         if suffix in ('', '_lod1'):
-            body_cache[suffix] = (parts['body'], body_uv_tris)
+            part_cache[suffix] = (parts, part_uv_tris)
         for part, (pos, nrm, tris_by_mat) in parts.items():
             total = sum(len(v) for v in tris_by_mat.values())
             if total == 0:
@@ -873,7 +903,7 @@ def main():
                 'total_triangles': total,
             }
 
-    # Build 6 custom livery shells (LOD0 + LOD1)
+    # Build 6 custom livery shells + matching wing/blade livery parts (LOD0 + LOD1)
     liv_dir = os.path.join(base_dir, 'assets_gtav', 'exported', 'liveries')
     textures = {}
     for key, fname in (('dolla', 'dolla_dolla.png'), ('tartan', 'blue_tartan.png')):
@@ -881,13 +911,22 @@ def main():
         if os.path.isfile(fpath):
             textures[key] = load_png_downsampled(fpath, step=4)
 
+    part_eval_offsets = {
+        'body': (0.0, 0.0, 0.0),
+        'wing_l': (+WING_HINGE_X, 0.0, -WING_HINGE_Z),
+        'wing_r': (-WING_HINGE_X, 0.0, -WING_HINGE_Z),
+        'fins_l': (0.0, 0.0, 0.0),
+        'fins_r': (0.0, 0.0, 0.0),
+    }
     livery_ids = ('dolla', 'tartan', 'shark', 'splatter', 'camo', 'racing')
     for liv_id in livery_ids:
         for suffix, max_tris in (('', 12500), ('_lod1', 2400)):
-            if suffix not in body_cache:
+            if suffix not in part_cache:
                 continue
-            base_body, uv_tris = body_cache[suffix]
-            lpos, lnrm, ltbm = build_livery_body_parts(base_body, uv_tris, liv_id, textures, max_tris=max_tris)
+            cached_parts, cached_uvs = part_cache[suffix]
+            lpos, lnrm, ltbm = build_livery_part(
+                cached_parts['body'], cached_uvs['body'], liv_id, textures, max_tris=max_tris, max_edge=0.068
+            )
             lfile = f'oppressor2_shell_liv_{liv_id}{suffix}.obj'
             lpath = os.path.join(args.out_dir, lfile)
             write_obj(lpath, lpos, lnrm, ltbm)
@@ -897,6 +936,30 @@ def main():
                 'unique_vertices': len(lpos),
                 'total_triangles': sum(len(v) for v in ltbm.values()),
             }
+
+            part_max_tris = 700 if suffix == '' else 220
+            part_max_edge = 0.035 if suffix == '' else 0.06
+            for pname in ('wing_l', 'wing_r', 'fins_l', 'fins_r'):
+                if pname not in cached_parts or not cached_uvs.get(pname):
+                    continue
+                ppos, pnrm, ptbm = build_livery_part(
+                    cached_parts[pname],
+                    cached_uvs[pname],
+                    liv_id,
+                    textures,
+                    max_tris=part_max_tris,
+                    max_edge=part_max_edge,
+                    eval_offset=part_eval_offsets[pname],
+                )
+                pfile = f'{part_stems[pname]}_liv_{liv_id}{suffix}.obj'
+                ppath = os.path.join(args.out_dir, pfile)
+                write_obj(ppath, ppos, pnrm, ptbm)
+                written.append(ppath)
+                summary['meshes'][pfile] = {
+                    'part': f'{pname}_livery_{liv_id}',
+                    'unique_vertices': len(ppos),
+                    'total_triangles': sum(len(v) for v in ptbm.values()),
+                }
 
     addon_written, addon_report = build_addon_objs(base_dir, args.out_dir, z_offset=args.z_offset)
     written.extend(addon_written)

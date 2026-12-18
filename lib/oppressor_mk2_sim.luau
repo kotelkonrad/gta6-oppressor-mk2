@@ -9,6 +9,7 @@ export type WeaponLoadout = "ALL" | "MISSILES" | "EXPLOSIVE_CANNON" | "STANDARD_
 export type CountermeasureMode = "FLARES" | "CHAFF" | "SMOKE" | "NONE"
 export type LockState = "IDLE" | "ACQUIRING" | "LOCKED"
 export type WheelTab = "WEAPONS" | "ITEMS"
+export type HudStyle = "compact" | "full"
 
 export type WheelSlot = {
     id: string,
@@ -132,6 +133,7 @@ export type OppressorConfig = {
     shell_offset_y: number,
     shell_offset_z: number,
     show_hud: boolean,
+    hud_style: HudStyle,
     use_mph: boolean,
     wheel_slowmo: boolean,
     wall_hover: boolean,
@@ -477,6 +479,7 @@ Sim.DEFAULTS = {
     shell_offset_y = 0.0,
     shell_offset_z = 0.0,
     show_hud = true,
+    hud_style = "compact",
     use_mph = false,
     wheel_slowmo = true,
     wall_hover = true,
@@ -659,12 +662,18 @@ end
 
 function Sim.wing_color_label(wing_color_id: string): string
     if wing_color_id == "match" or wing_color_id == "" then
-        return "Match Body Paint"
+        return "Match Body / Livery"
     end
     return Sim.paint_def(wing_color_id).label
 end
 
 function Sim.part_model_for_config(part_name: string, cfg: OppressorConfig): string
+    if cfg.wing_color == "match" or cfg.wing_color == "" then
+        local liv = Sim.livery_def(cfg.livery)
+        if liv.model ~= nil then
+            return "oppressor2_" .. part_name .. "_liv_" .. liv.id
+        end
+    end
     local effective_paint = if cfg.wing_color == "match" or cfg.wing_color == "" then cfg.paint_color else cfg.wing_color
     local shell_model = Sim.shell_model_for_paint(effective_paint)
     local suffix = string.sub(shell_model, #"oppressor2_shell" + 1)
@@ -759,7 +768,7 @@ function Sim.cycle_wing_color(cfg: OppressorConfig, delta: number?): { id: strin
     local next_idx = ((idx - 1 + step) % count) + 1
     if next_idx == 1 then
         cfg.wing_color = "match"
-        return { id = "match", label = "Match Body Paint" }
+        return { id = "match", label = "Match Body / Livery" }
     end
     local next_paint = Sim.PAINT_COLORS[next_idx - 1]
     cfg.wing_color = next_paint.id
@@ -790,6 +799,18 @@ function Sim.cycle_smoke_color(cfg: OppressorConfig, delta: number?): ColorPrese
     local next_def = cycle_in_list(Sim.SMOKE_COLORS, cfg.smoke_color, delta)
     cfg.smoke_color = next_def.id
     return next_def
+end
+
+function Sim.hud_style_label(style: string): string
+    if style == "full" then
+        return "FULL"
+    end
+    return "COMPACT"
+end
+
+function Sim.toggle_hud_style(cfg: OppressorConfig): HudStyle
+    cfg.hud_style = if cfg.hud_style == "compact" then "full" else "compact"
+    return cfg.hud_style
 end
 
 function Sim.cycle_headlight_color(cfg: OppressorConfig, delta: number?): ColorPresetDef
@@ -854,6 +875,7 @@ function Sim.clone_defaults(): OppressorConfig
         shell_offset_y = d.shell_offset_y,
         shell_offset_z = d.shell_offset_z,
         show_hud = d.show_hud,
+        hud_style = d.hud_style,
         use_mph = d.use_mph,
         wheel_slowmo = d.wheel_slowmo,
         wall_hover = d.wall_hover,
@@ -961,6 +983,9 @@ function Sim.sanitize_config(raw: { [string]: any }?): OppressorConfig
     if type(raw.show_hud) == "boolean" then
         cfg.show_hud = raw.show_hud
     end
+    if raw.hud_style == "compact" or raw.hud_style == "full" then
+        cfg.hud_style = raw.hud_style :: HudStyle
+    end
     if type(raw.use_mph) == "boolean" then
         cfg.use_mph = raw.use_mph
     end
@@ -1061,6 +1086,13 @@ end
 -- takeoff threshold prevents repeated mode switches over bumps or noisy probes.
 local HOVER_MARGIN_M = 0.85
 local TAKEOFF_MARGIN_M = 1.65
+local WALL_ENGAGE_DIST_M = 2.35
+local WALL_HOLD_DIST_M = 4.2
+local INVERT_PEEL_HOLD_S = 0.35
+local LONGITUDINAL_DAMP_RATE = 0.95
+local LATERAL_DAMP_RATE = 4.0
+local VZ_MIN_MPS = -24.0
+local VZ_MAX_MPS = 22.0
 
 function Sim.step_speed_limit(
     state: OppressorState, cfg: OppressorConfig, dt: number, agl: number?, boost_active: boolean, wing_tuck: boolean?
@@ -1101,74 +1133,41 @@ function Sim.brake_horizontal(vx: number, vy: number, dt: number): (number, numb
     return vx * decay, vy * decay
 end
 
-function Sim.step_flight(
+local function parse_valid_wall(cfg: OppressorConfig, wall: WallProbe?): (boolean, number, number)
+    if not cfg.wall_hover or wall == nil or math.abs(wall.nz) >= 0.35 then
+        return false, 0.0, 0.0
+    end
+    local h_len = math.sqrt(wall.nx * wall.nx + wall.ny * wall.ny)
+    if h_len < 0.85 or wall.dist < 0.1 then
+        return false, 0.0, 0.0
+    end
+    return true, wall.nx / h_len, wall.ny / h_len
+end
+
+local function step_wall_hover(
     state: OppressorState,
     cfg: OppressorConfig,
-    dt: number,
-    input: FlightInput,
-    pose: BikePose,
+    step_dt: number,
+    throttle: number,
+    steer: number,
+    climb: number,
+    airbrake: boolean,
     boost_active: boolean,
-    boost_triggered: boolean
-): FlightOutput
-    local step_dt = Sim.clamp(dt, 0.001, 0.1)
-
-    local throttle = Sim.clamp(input.throttle, -1.0, 1.0)
-    local steer = Sim.clamp(input.steer, -1.0, 1.0)
-    local climb = Sim.clamp(input.climb, -1.0, 1.0)
-
-    -- Authoritative flight yaw prevents donor torque/Euler jitter from drifting straight-line flight
-    local base_yaw = state.flight_yaw_rad
-    if base_yaw == nil or (not state.inverted and state.invert_grace_s <= 0.0 and math.abs(Sim.angle_diff(base_yaw, pose.yaw_rad)) > 0.65) then
-        base_yaw = Sim.normalize_angle(pose.yaw_rad)
-    end
-    local yaw_rad = Sim.normalize_angle(base_yaw + steer * cfg.yaw_rate_rad_s * step_dt)
-    state.flight_yaw_rad = yaw_rad
-
-    local fx, fy, _fz = Sim.forward_from_rot(0.0, yaw_rad)
-    local rx, ry, _rz = Sim.right_from_yaw(yaw_rad)
-    local measured_agl = if pose.ground_z ~= nil then math.max(0.0, pose.z - pose.ground_z) else nil
-    local agl = measured_agl or state.altitude_agl
-    state.altitude_agl = agl
-
-    local vx = pose.vx
-    local vy = pose.vy
-    local vz = pose.vz
-
-    -- Validate vertical skyscraper wall probe (steep vertical surface normal).
-    local wall = pose.wall
-    local wnx = 0.0
-    local wny = 0.0
-    local wall_valid = false
-    if cfg.wall_hover and wall ~= nil and math.abs(wall.nz) < 0.35 then
-        local h_len = math.sqrt(wall.nx * wall.nx + wall.ny * wall.ny)
-        if h_len >= 0.85 and wall.dist >= 0.1 then
-            wnx = wall.nx / h_len
-            wny = wall.ny / h_len
-            wall_valid = true
-        end
-    end
-
-    if not cfg.wall_hover then
-        state.wall_active = false
-        state.inverted = false
-        state.invert_hold_s = 0.0
-        state.invert_grace_s = 0.0
-    end
-
-    local wing_tuck_active = cfg.wing_tuck_speed and state.airborne and not state.inverted and input.airbrake and throttle > 0.35
-    local accel_mult = Sim.engine_accel_mult(cfg)
-    state.hover_bob_phase = (state.hover_bob_phase + 2.2 * step_dt) % TWO_PI
-
-    if input.airbrake and not wing_tuck_active then
-        state.wall_active = false
-        state.inverted = false
-        state.invert_hold_s = 0.0
-        state.invert_grace_s = 0.0
-        state.wings_deployed = false
-    end
-
-    -- Enter vertical skyscraper wall-hover when riding into a vertical building wall.
-    if cfg.wall_hover and not state.wall_active and not state.inverted and not input.airbrake and wall_valid and wall ~= nil and wall.dist <= 2.35 then
+    measured_agl: number?,
+    agl: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    yaw_rad: number,
+    fx: number,
+    fy: number,
+    wall: WallProbe?,
+    wall_valid: boolean,
+    wnx: number,
+    wny: number
+): (FlightOutput?, number, number, number, number)
+    -- Engage wall-hover when riding steeply toward a skyscraper facade.
+    if cfg.wall_hover and not state.wall_active and not state.inverted and not airbrake and wall_valid and wall ~= nil and wall.dist <= WALL_ENGAGE_DIST_M then
         local facing_dot = fx * wnx + fy * wny
         if facing_dot < -0.50 and (throttle > 0.10 or boost_active or climb > 0.15) then
             state.wall_active = true
@@ -1179,130 +1178,126 @@ function Sim.step_flight(
         end
     end
 
-    -- Active vertical wall-hover step (ride/hover vertically along skyscrapers + peel off upside-down).
-    if state.wall_active then
-        local stay_on_wall = wall_valid and wall ~= nil and wall.dist <= 4.2 and not input.airbrake
-        if stay_on_wall and measured_agl ~= nil and throttle < -0.05 and measured_agl <= cfg.hover_height_m + 0.15 then
-            stay_on_wall = false
-        end
-        if not stay_on_wall then
-            state.wall_active = false
-            state.invert_hold_s = 0.0
-        else
-            local w_alpha = Sim.clamp(10.0 * step_dt, 0.0, 1.0)
-            local snx = Sim.lerp(state.wall_nx, wnx, w_alpha)
-            local sny = Sim.lerp(state.wall_ny, wny, w_alpha)
-            local slen = math.sqrt(snx * snx + sny * sny)
-            if slen > 1e-5 then
-                state.wall_nx = snx / slen
-                state.wall_ny = sny / slen
-            end
-            if wall ~= nil then
-                state.wall_dist = wall.dist
-            end
-
-            -- Sustained climb + forward thrust along the wall peels upside down.
-            if climb > 0.55 and (throttle > 0.25 or boost_active) then
-                state.invert_hold_s += step_dt
-            else
-                state.invert_hold_s = math.max(0.0, state.invert_hold_s - 2.0 * step_dt)
-            end
-
-            if state.invert_hold_s >= 0.35 then
-                state.wall_active = false
-                state.inverted = true
-                state.airborne = true
-                state.wings_deployed = true
-                state.invert_hold_s = 0.0
-                state.invert_grace_s = 0.55
-                vx = state.wall_nx * 14.0
-                vy = state.wall_ny * 14.0
-                vz = math.max(vz, 6.5)
-                yaw_rad = Sim.normalize_angle(math.atan2(-state.wall_nx, state.wall_ny))
-                state.flight_yaw_rad = yaw_rad
-                state.roll_rad = math.pi
-                state.pitch_rad = 1.42
-                fx, fy, _fz = Sim.forward_from_rot(0.0, yaw_rad)
-                rx, ry, _rz = Sim.right_from_yaw(yaw_rad)
-            else
-                -- Perpendicular wall cushion + horizontal facade strafe + vertical wall thrust.
-                local peel_t = Sim.clamp(state.invert_hold_s / 0.35, 0.0, 1.0)
-                local target_dist = Sim.clamp(cfg.hover_height_m + 0.15, 0.95, 1.55) + peel_t * 0.35
-                local dist_err = target_dist - state.wall_dist
-                local v_norm = vx * state.wall_nx + vy * state.wall_ny
-                local wall_push = Sim.clamp(dist_err * 14.0 - v_norm * 5.0, -10.0, 12.0)
-
-                local tx = -state.wall_ny
-                local ty = state.wall_nx
-                local v_tang = vx * tx + vy * ty
-                local new_v_tang = Sim.lerp(v_tang, -steer * 12.0, Sim.clamp(6.0 * step_dt, 0.0, 1.0))
-
-                vx = state.wall_nx * wall_push + tx * new_v_tang
-                vy = state.wall_ny * wall_push + ty * new_v_tang
-
-                local target_vz = 0.0
-                if boost_active then
-                    target_vz = 34.0
-                elseif throttle > 0.05 then
-                    target_vz = throttle * 22.0
-                elseif throttle < -0.05 then
-                    target_vz = throttle * 16.0
-                end
-                vz = Sim.lerp(vz, target_vz, Sim.clamp(7.5 * step_dt, 0.0, 1.0))
-                vz = Sim.clamp(vz, -18.0, 36.0)
-
-                local wall_yaw = Sim.normalize_angle(math.atan2(state.wall_nx, -state.wall_ny))
-                yaw_rad = Sim.normalize_angle(yaw_rad + Sim.angle_diff(yaw_rad, wall_yaw) * Sim.clamp(10.0 * step_dt, 0.0, 1.0))
-                state.flight_yaw_rad = yaw_rad
-
-                local att_w = Sim.clamp(9.0 * step_dt, 0.0, 1.0)
-                local target_wall_pitch = Sim.lerp(1.32, 1.54, peel_t)
-                local pitch_w = Sim.lerp(state.pitch_rad, target_wall_pitch, att_w)
-                local roll_w = Sim.normalize_angle(state.roll_rad + Sim.angle_diff(state.roll_rad, -steer * 0.25) * att_w)
-                state.pitch_rad = pitch_w
-                state.roll_rad = roll_w
-                state.airborne = false
-                state.wings_deployed = false
-
-                local spd_w = math.sqrt(vx * vx + vy * vy + vz * vz)
-                return {
-                    vx = vx,
-                    vy = vy,
-                    vz = vz,
-                    pitch_rad = pitch_w,
-                    roll_rad = roll_w,
-                    yaw_rad = yaw_rad,
-                    altitude_agl = agl,
-                    speed_mps = spd_w,
-                    boost_active = boost_active,
-                }
-            end
-        end
+    if not state.wall_active then
+        return nil, vx, vy, vz, yaw_rad
     end
 
-    -- Low ground proximity flips upside-down flight back upright.
-    if state.inverted and measured_agl ~= nil and measured_agl <= cfg.hover_height_m + 0.85 then
-        state.inverted = false
+    local stay_on_wall = wall_valid and wall ~= nil and wall.dist <= WALL_HOLD_DIST_M and not airbrake
+    if stay_on_wall and measured_agl ~= nil and throttle < -0.05 and measured_agl <= cfg.hover_height_m + 0.15 then
+        stay_on_wall = false
+    end
+    if not stay_on_wall then
+        state.wall_active = false
         state.invert_hold_s = 0.0
+        return nil, vx, vy, vz, yaw_rad
     end
 
-    -- GTA Online authentic climb gating: ascending requires active forward thrust (throttle or boost) and no handbrake.
-    -- Without throttle/boost/handbrake, pulling back tilts the nose subtly and drifts gently backward instead of climbing.
-    local has_thrust = throttle > 0.05 or boost_active
-    local gentle_reverse = (not input.airbrake) and (not state.inverted) and (math.abs(throttle) <= 0.05) and (climb > 0.05)
-    local effective_climb = 0.0
-    if not input.airbrake then
-        if climb > 0.05 then
-            if has_thrust then
-                local thrust_scale = if boost_active then 1.0 else Sim.clamp((throttle - 0.05) / 0.25, 0.25, 1.0)
-                effective_climb = climb * thrust_scale
-            end
-        elseif climb < -0.05 then
-            effective_climb = climb
-        end
+    local w_alpha = Sim.clamp(10.0 * step_dt, 0.0, 1.0)
+    local snx = Sim.lerp(state.wall_nx, wnx, w_alpha)
+    local sny = Sim.lerp(state.wall_ny, wny, w_alpha)
+    local slen = math.sqrt(snx * snx + sny * sny)
+    if slen > 1e-5 then
+        state.wall_nx = snx / slen
+        state.wall_ny = sny / slen
+    end
+    if wall ~= nil then
+        state.wall_dist = wall.dist
     end
 
-    -- Target visual pitch & bank angles (radians)
+    -- Sustained climb + forward thrust along the wall peels upside down.
+    if climb > 0.55 and (throttle > 0.25 or boost_active) then
+        state.invert_hold_s += step_dt
+    else
+        state.invert_hold_s = math.max(0.0, state.invert_hold_s - 2.0 * step_dt)
+    end
+
+    if state.invert_hold_s >= INVERT_PEEL_HOLD_S then
+        state.wall_active = false
+        state.inverted = true
+        state.airborne = true
+        state.wings_deployed = true
+        state.invert_hold_s = 0.0
+        state.invert_grace_s = 0.55
+        vx = state.wall_nx * 14.0
+        vy = state.wall_ny * 14.0
+        vz = math.max(vz, 6.5)
+        yaw_rad = Sim.normalize_angle(math.atan2(-state.wall_nx, state.wall_ny))
+        state.flight_yaw_rad = yaw_rad
+        state.roll_rad = math.pi
+        state.pitch_rad = 1.42
+        return nil, vx, vy, vz, yaw_rad
+    end
+
+    local peel_t = Sim.clamp(state.invert_hold_s / INVERT_PEEL_HOLD_S, 0.0, 1.0)
+    local target_dist = Sim.clamp(cfg.hover_height_m + 0.15, 0.95, 1.55) + peel_t * 0.35
+    local dist_err = target_dist - state.wall_dist
+    local v_norm = vx * state.wall_nx + vy * state.wall_ny
+    local wall_push = Sim.clamp(dist_err * 14.0 - v_norm * 5.0, -10.0, 12.0)
+
+    local tx = -state.wall_ny
+    local ty = state.wall_nx
+    local v_tang = vx * tx + vy * ty
+    local new_v_tang = Sim.lerp(v_tang, -steer * 12.0, Sim.clamp(6.0 * step_dt, 0.0, 1.0))
+
+    vx = state.wall_nx * wall_push + tx * new_v_tang
+    vy = state.wall_ny * wall_push + ty * new_v_tang
+
+    local target_vz = 0.0
+    if boost_active then
+        target_vz = 34.0
+    elseif throttle > 0.05 then
+        target_vz = throttle * 22.0
+    elseif throttle < -0.05 then
+        target_vz = throttle * 16.0
+    end
+    vz = Sim.clamp(Sim.lerp(vz, target_vz, Sim.clamp(7.5 * step_dt, 0.0, 1.0)), -18.0, 36.0)
+
+    local wall_yaw = Sim.normalize_angle(math.atan2(state.wall_nx, -state.wall_ny))
+    yaw_rad = Sim.normalize_angle(yaw_rad + Sim.angle_diff(yaw_rad, wall_yaw) * Sim.clamp(10.0 * step_dt, 0.0, 1.0))
+    state.flight_yaw_rad = yaw_rad
+
+    local att_w = Sim.clamp(9.0 * step_dt, 0.0, 1.0)
+    local target_wall_pitch = Sim.lerp(1.32, 1.54, peel_t)
+    local pitch_w = Sim.lerp(state.pitch_rad, target_wall_pitch, att_w)
+    local roll_w = Sim.normalize_angle(state.roll_rad + Sim.angle_diff(state.roll_rad, -steer * 0.25) * att_w)
+    state.pitch_rad = pitch_w
+    state.roll_rad = roll_w
+    state.airborne = false
+    state.wings_deployed = false
+
+    local early_out: FlightOutput = {
+        vx = vx,
+        vy = vy,
+        vz = vz,
+        pitch_rad = pitch_w,
+        roll_rad = roll_w,
+        yaw_rad = yaw_rad,
+        altitude_agl = agl,
+        speed_mps = math.sqrt(vx * vx + vy * vy + vz * vz),
+        boost_active = boost_active,
+    }
+    return early_out, vx, vy, vz, yaw_rad
+end
+
+local function step_flight_attitude(
+    state: OppressorState,
+    cfg: OppressorConfig,
+    step_dt: number,
+    throttle: number,
+    steer: number,
+    climb: number,
+    effective_climb: number,
+    gentle_reverse: boolean,
+    airbrake: boolean,
+    boost_active: boolean,
+    measured_agl: number?,
+    agl: number,
+    fx: number,
+    fy: number,
+    rx: number,
+    ry: number,
+    pose: BikePose
+): (number, number, boolean, number)
     local target_pitch = Sim.clamp(effective_climb * 0.48 - throttle * 0.06, -cfg.max_pitch_rad, cfg.max_pitch_rad)
     if gentle_reverse then
         target_pitch = Sim.clamp(climb * 0.14, -cfg.max_pitch_rad, cfg.max_pitch_rad)
@@ -1318,16 +1313,17 @@ function Sim.step_flight(
         target_pitch = Sim.clamp(target_pitch + slope_pitch * slope_w, -cfg.max_pitch_rad, cfg.max_pitch_rad)
         target_roll = Sim.clamp(target_roll + slope_roll * slope_w, -cfg.max_bank_rad, cfg.max_bank_rad)
     end
+
     local inv_pitch_input = 0.0
     local holding_balance = false
-    local roll_alpha = Sim.clamp(if input.airbrake then (6.5 * step_dt) else (8.5 * step_dt), 0.0, 1.0)
+    local roll_alpha = Sim.clamp(if airbrake then (6.5 * step_dt) else (8.5 * step_dt), 0.0, 1.0)
     local pitch_alpha = roll_alpha
 
     if state.inverted then
         local inv_sign = if state.roll_rad < 0.0 then -1.0 else 1.0
         state.invert_grace_s = math.max(0.0, state.invert_grace_s - step_dt)
-        local peel_grace = (not input.airbrake) and (state.invert_grace_s > 0.0) and (throttle > 0.20 or boost_active)
-        holding_balance = (not input.airbrake)
+        local peel_grace = (not airbrake) and (state.invert_grace_s > 0.0) and (throttle > 0.20 or boost_active)
+        holding_balance = (not airbrake)
             and (peel_grace or ((throttle > 0.20 or boost_active) and (climb < -0.15) and (math.abs(steer) <= 0.85)))
             and (measured_agl == nil or measured_agl > cfg.hover_height_m + 0.85)
         if holding_balance then
@@ -1338,36 +1334,63 @@ function Sim.step_flight(
             pitch_alpha = Sim.clamp(6.5 * step_dt, 0.0, 1.0)
         else
             -- Automatic self-righting: smoothly roll back upright when not actively balancing upside down.
-            roll_alpha = Sim.clamp(if input.airbrake then (7.0 * step_dt) else (3.8 * step_dt), 0.0, 1.0)
+            roll_alpha = Sim.clamp(if airbrake then (7.0 * step_dt) else (3.8 * step_dt), 0.0, 1.0)
             pitch_alpha = roll_alpha
         end
     end
 
     local pitch_rad = Sim.lerp(state.pitch_rad, target_pitch, pitch_alpha)
     local roll_rad = Sim.normalize_angle(state.roll_rad + Sim.angle_diff(state.roll_rad, target_roll) * roll_alpha)
-    if state.inverted and not holding_balance and (math.abs(roll_rad) < 1.85 or input.airbrake) then
+    if state.inverted and not holding_balance and (math.abs(roll_rad) < 1.85 or airbrake) then
         state.inverted = false
         state.invert_hold_s = 0.0
         state.invert_grace_s = 0.0
     end
     state.pitch_rad = pitch_rad
     state.roll_rad = roll_rad
+    return pitch_rad, roll_rad, holding_balance, inv_pitch_input
+end
 
-    if input.airbrake and not wing_tuck_active then
+local function step_horizontal_velocity(
+    state: OppressorState,
+    cfg: OppressorConfig,
+    step_dt: number,
+    throttle: number,
+    steer: number,
+    climb: number,
+    gentle_reverse: boolean,
+    airbrake: boolean,
+    wing_tuck_active: boolean,
+    accel_mult: number,
+    boost_active: boolean,
+    boost_triggered: boolean,
+    fx: number,
+    fy: number,
+    rx: number,
+    ry: number,
+    bfx: number,
+    bfy: number,
+    bfz: number,
+    vx: number,
+    vy: number,
+    vz: number
+): (number, number, number)
+    if airbrake and not wing_tuck_active then
         vx, vy = Sim.brake_horizontal(vx, vy, step_dt)
+    elseif throttle > 0.05 then
+        local hover_thrust_mult = if not state.airborne then 1.18 else 1.0
+        vx += fx * throttle * cfg.flight_accel_mps2 * accel_mult * hover_thrust_mult * step_dt
+        vy += fy * throttle * cfg.flight_accel_mps2 * accel_mult * hover_thrust_mult * step_dt
+    elseif throttle < -0.05 then
+        vx += fx * throttle * cfg.flight_reverse_mps2 * accel_mult * step_dt
+        vy += fy * throttle * cfg.flight_reverse_mps2 * accel_mult * step_dt
     else
-        if throttle > 0.05 then
-            local hover_thrust_mult = if not state.airborne then 1.18 else 1.0
-            vx += fx * throttle * cfg.flight_accel_mps2 * accel_mult * hover_thrust_mult * step_dt
-            vy += fy * throttle * cfg.flight_accel_mps2 * accel_mult * hover_thrust_mult * step_dt
-        elseif throttle < -0.05 then
-            vx += fx * throttle * cfg.flight_reverse_mps2 * accel_mult * step_dt
-            vy += fy * throttle * cfg.flight_reverse_mps2 * accel_mult * step_dt
-        elseif gentle_reverse then
-            local v_fwd = (vx * fx + vy * fy) * math.exp(-0.95 * step_dt)
-            local v_lat = (vx * rx + vy * ry) * math.exp(-4.0 * step_dt)
-            vx = fx * v_fwd + rx * v_lat
-            vy = fy * v_fwd + ry * v_lat
+        -- Asymmetric aerodynamic damping matching GTA V vecLinearDamping (lateral 4.0 vs longitudinal 0.95).
+        local v_fwd = (vx * fx + vy * fy) * math.exp(-LONGITUDINAL_DAMP_RATE * step_dt)
+        local v_lat = (vx * rx + vy * ry) * math.exp(-LATERAL_DAMP_RATE * step_dt)
+        vx = fx * v_fwd + rx * v_lat
+        vy = fy * v_fwd + ry * v_lat
+        if gentle_reverse then
             local back_x = -fx
             local back_y = -fy
             local back_accel = climb * 6.0 * step_dt
@@ -1380,16 +1403,9 @@ function Sim.step_flight(
                 vx -= back_x * excess
                 vy -= back_y * excess
             end
-        else
-            -- Asymmetric aerodynamic damping matching GTA V vecLinearDamping (lateral 4.0 vs longitudinal 0.95).
-            local v_fwd = (vx * fx + vy * fy) * math.exp(-0.95 * step_dt)
-            local v_lat = (vx * rx + vy * ry) * math.exp(-4.0 * step_dt)
-            vx = fx * v_fwd + rx * v_lat
-            vy = fy * v_fwd + ry * v_lat
         end
     end
 
-    local bfx, bfy, bfz = Sim.forward_from_rot(pitch_rad, yaw_rad)
     if boost_triggered then
         vx += bfx * cfg.boost_impulse_mps
         vy += bfy * cfg.boost_impulse_mps
@@ -1404,13 +1420,12 @@ function Sim.step_flight(
         end
     end
 
-    if state.airborne and not input.airbrake and not state.inverted and climb < -0.15 and vz < -1.0 then
+    if state.airborne and not airbrake and not state.inverted and climb < -0.15 and vz < -1.0 then
         local dive_fwd = (-climb) * 8.5 * step_dt
         vx += fx * dive_fwd
         vy += fy * dive_fwd
     end
 
-    -- Align lateral slip quickly when flying straight and smoothly when carving turns
     local horiz_speed = math.sqrt(vx * vx + vy * vy)
     if horiz_speed > 2.0 then
         local forward_dot = vx * fx + vy * fy
@@ -1423,31 +1438,33 @@ function Sim.step_flight(
         vy = Sim.lerp(vy, aligned_vy, carve)
     end
 
-    local limit = Sim.step_speed_limit(state, cfg, step_dt, measured_agl, boost_active, wing_tuck_active)
-    if state.inverted then
-        state.airborne = true
-    end
-    if input.airbrake or wing_tuck_active then
-        state.wings_deployed = false
-    elseif state.airborne or state.inverted then
-        state.wings_deployed = true
-    elseif measured_agl ~= nil then
-        if measured_agl >= cfg.hover_height_m + 1.25 then
-            state.wings_deployed = true
-        elseif measured_agl <= cfg.hover_height_m + 0.60 then
-            state.wings_deployed = false
-        end
-    end
-    vx, vy = Sim.cap_horizontal_speed(vx, vy, limit)
+    return vx, vy, vz
+end
 
-    -- Altitude & vertical control
+local function step_vertical_velocity(
+    state: OppressorState,
+    cfg: OppressorConfig,
+    step_dt: number,
+    throttle: number,
+    effective_climb: number,
+    airbrake: boolean,
+    wing_tuck_active: boolean,
+    boost_active: boolean,
+    bfz: number,
+    holding_balance: boolean,
+    inv_pitch_input: number,
+    measured_agl: number?,
+    agl: number,
+    has_ground: boolean,
+    vz: number
+): number
     if wing_tuck_active then
         vz = Sim.lerp(vz, -0.8, Sim.clamp(5.0 * step_dt, 0.0, 1.0))
         if measured_agl ~= nil then
             local hover_vz = Sim.clamp((cfg.hover_height_m - measured_agl) * 3.0, -8.0, 4.0)
             vz = math.max(vz, hover_vz)
         end
-    elseif input.airbrake then
+    elseif airbrake then
         -- Handbrake strictly brakes & descends toward hover cushion; never ascends.
         vz = Sim.lerp(vz, -11.0, Sim.clamp(7.0 * step_dt, 0.0, 1.0))
         if measured_agl ~= nil then
@@ -1473,21 +1490,133 @@ function Sim.step_flight(
             local hover_floor = Sim.clamp((cfg.hover_height_m - measured_agl) * 3.5, -cfg.dive_speed_mps, 6.0)
             vz = math.max(vz, hover_floor)
         end
-    elseif pose.ground_z ~= nil and agl < cfg.hover_height_m + HOVER_MARGIN_M then
-        -- Ground-effect hover cushion with subtle idle bob
+    elseif has_ground and agl < cfg.hover_height_m + HOVER_MARGIN_M then
         local idle_bob = if math.abs(throttle) <= 0.05 then 0.025 * math.sin(state.hover_bob_phase) else 0.0
         local height_err = (cfg.hover_height_m + idle_bob) - agl
         local spring_acc = height_err * cfg.hover_spring - vz * cfg.hover_damping
         vz = Sim.clamp(vz + spring_acc * step_dt, -8.0, 12.0)
     else
-        -- Mid-air hands-off drift: gently sink toward -air_sink_mps until caught by hover cushion
         local target_sink = -math.max(0.0, cfg.air_sink_mps)
         vz = Sim.lerp(vz, target_sink, Sim.clamp(4.0 * step_dt, 0.0, 1.0))
     end
+    return Sim.clamp(vz, VZ_MIN_MPS, VZ_MAX_MPS)
+end
 
-    vz = Sim.clamp(vz, -24.0, 22.0)
+function Sim.step_flight(
+    state: OppressorState,
+    cfg: OppressorConfig,
+    dt: number,
+    input: FlightInput,
+    pose: BikePose,
+    boost_active: boolean,
+    boost_triggered: boolean
+): FlightOutput
+    local step_dt = Sim.clamp(dt, 0.001, 0.1)
+    local throttle = Sim.clamp(input.throttle, -1.0, 1.0)
+    local steer = Sim.clamp(input.steer, -1.0, 1.0)
+    local climb = Sim.clamp(input.climb, -1.0, 1.0)
 
-    local total_speed = math.sqrt(vx * vx + vy * vy + vz * vz)
+    -- Authoritative flight yaw prevents donor torque/Euler jitter from drifting straight-line flight
+    local base_yaw = state.flight_yaw_rad
+    if base_yaw == nil or (not state.inverted and state.invert_grace_s <= 0.0 and math.abs(Sim.angle_diff(base_yaw, pose.yaw_rad)) > 0.65) then
+        base_yaw = Sim.normalize_angle(pose.yaw_rad)
+    end
+    local yaw_rad = Sim.normalize_angle(base_yaw + steer * cfg.yaw_rate_rad_s * step_dt)
+    state.flight_yaw_rad = yaw_rad
+
+    local fx, fy, _fz = Sim.forward_from_rot(0.0, yaw_rad)
+    local rx, ry, _rz = Sim.right_from_yaw(yaw_rad)
+    local measured_agl = if pose.ground_z ~= nil then math.max(0.0, pose.z - pose.ground_z) else nil
+    local agl = measured_agl or state.altitude_agl
+    state.altitude_agl = agl
+
+    local vx, vy, vz = pose.vx, pose.vy, pose.vz
+    local wall_valid, wnx, wny = parse_valid_wall(cfg, pose.wall)
+
+    if not cfg.wall_hover then
+        state.wall_active = false
+        state.inverted = false
+        state.invert_hold_s = 0.0
+        state.invert_grace_s = 0.0
+    end
+
+    local wing_tuck_active = cfg.wing_tuck_speed and state.airborne and not state.inverted and input.airbrake and throttle > 0.35
+    local accel_mult = Sim.engine_accel_mult(cfg)
+    state.hover_bob_phase = (state.hover_bob_phase + 2.2 * step_dt) % TWO_PI
+
+    if input.airbrake and not wing_tuck_active then
+        state.wall_active = false
+        state.inverted = false
+        state.invert_hold_s = 0.0
+        state.invert_grace_s = 0.0
+        state.wings_deployed = false
+    end
+
+    local wall_out, wvx, wvy, wvz, wyaw = step_wall_hover(
+        state, cfg, step_dt, throttle, steer, climb, input.airbrake, boost_active,
+        measured_agl, agl, vx, vy, vz, yaw_rad, fx, fy, pose.wall, wall_valid, wnx, wny
+    )
+    if wall_out ~= nil then
+        return wall_out
+    end
+    vx, vy, vz = wvx, wvy, wvz
+    if wyaw ~= yaw_rad then
+        yaw_rad = wyaw
+        fx, fy, _fz = Sim.forward_from_rot(0.0, yaw_rad)
+        rx, ry, _rz = Sim.right_from_yaw(yaw_rad)
+    end
+
+    if state.inverted and measured_agl ~= nil and measured_agl <= cfg.hover_height_m + 0.85 then
+        state.inverted = false
+        state.invert_hold_s = 0.0
+    end
+
+    local has_thrust = throttle > 0.05 or boost_active
+    local gentle_reverse = (not input.airbrake) and (not state.inverted) and (math.abs(throttle) <= 0.05) and (climb > 0.05)
+    local effective_climb = 0.0
+    if not input.airbrake then
+        if climb > 0.05 and has_thrust then
+            local thrust_scale = if boost_active then 1.0 else Sim.clamp((throttle - 0.05) / 0.25, 0.25, 1.0)
+            effective_climb = climb * thrust_scale
+        elseif climb < -0.05 then
+            effective_climb = climb
+        end
+    end
+
+    local pitch_rad, roll_rad, holding_balance, inv_pitch_input = step_flight_attitude(
+        state, cfg, step_dt, throttle, steer, climb, effective_climb, gentle_reverse,
+        input.airbrake, boost_active, measured_agl, agl, fx, fy, rx, ry, pose
+    )
+
+    local bfx, bfy, bfz = Sim.forward_from_rot(pitch_rad, yaw_rad)
+    vx, vy, vz = step_horizontal_velocity(
+        state, cfg, step_dt, throttle, steer, climb, gentle_reverse, input.airbrake,
+        wing_tuck_active, accel_mult, boost_active, boost_triggered,
+        fx, fy, rx, ry, bfx, bfy, bfz, vx, vy, vz
+    )
+
+    local limit = Sim.step_speed_limit(state, cfg, step_dt, measured_agl, boost_active, wing_tuck_active)
+    if state.inverted then
+        state.airborne = true
+    end
+    if input.airbrake or wing_tuck_active then
+        state.wings_deployed = false
+    elseif state.airborne or state.inverted then
+        state.wings_deployed = true
+    elseif measured_agl ~= nil then
+        if measured_agl >= cfg.hover_height_m + 1.25 then
+            state.wings_deployed = true
+        elseif measured_agl <= cfg.hover_height_m + 0.60 then
+            state.wings_deployed = false
+        end
+    end
+    vx, vy = Sim.cap_horizontal_speed(vx, vy, limit)
+    vz = step_vertical_velocity(
+        state, cfg, step_dt, throttle, effective_climb, input.airbrake, wing_tuck_active,
+        boost_active, bfz, holding_balance, inv_pitch_input, measured_agl, agl,
+        pose.ground_z ~= nil, vz
+    )
+
     return {
         vx = vx,
         vy = vy,
@@ -1496,7 +1625,7 @@ function Sim.step_flight(
         roll_rad = roll_rad,
         yaw_rad = yaw_rad,
         altitude_agl = agl,
-        speed_mps = total_speed,
+        speed_mps = math.sqrt(vx * vx + vy * vy + vz * vz),
         boost_active = boost_active,
     }
 end
@@ -1770,6 +1899,24 @@ function Sim.can_fire(state: OppressorState, cfg: OppressorConfig): boolean
     return cfg.infinite_missiles or state.missiles_ammo > 0
 end
 
+function Sim.consume_missile_shot(state: OppressorState, cfg: OppressorConfig): (boolean, number)
+    if state.weapon_cooldown_s > 0.0 then
+        return false, 0.0
+    end
+    if not cfg.infinite_missiles and state.missiles_ammo <= 0 then
+        return false, 0.0
+    end
+
+    if not cfg.infinite_missiles then
+        state.missiles_ammo -= 1
+    end
+    state.weapon_cooldown_s = cfg.missile_cooldown_s
+    local pod_sign = if state.missile_pod_toggle then 1.0 else -1.0
+    state.missile_pod_toggle = not state.missile_pod_toggle
+    state.total_missiles_fired += 1
+    return true, pod_sign
+end
+
 function Sim.spawn_missile(
     state: OppressorState,
     cfg: OppressorConfig,
@@ -1779,19 +1926,10 @@ function Sim.spawn_missile(
     target_handle: string?,
     homing: boolean
 ): (boolean, ActiveMissile?)
-    if state.weapon_cooldown_s > 0.0 then
+    local ok_shot = Sim.consume_missile_shot(state, cfg)
+    if not ok_shot then
         return false, nil
     end
-    if not cfg.infinite_missiles and state.missiles_ammo <= 0 then
-        return false, nil
-    end
-
-    if not cfg.infinite_missiles then
-        state.missiles_ammo -= 1
-    end
-    state.weapon_cooldown_s = cfg.missile_cooldown_s
-    state.missile_pod_toggle = not state.missile_pod_toggle
-    state.total_missiles_fired += 1
 
     local fx, fy, fz = Sim.vec3_normalize(forward.x, forward.y, forward.z)
     local base_speed = math.max(cfg.missile_speed_mps, Sim.vec3_len(bike_vel.x, bike_vel.y, bike_vel.z) + 35.0)
@@ -2398,59 +2536,55 @@ function Sim.weapon_icon_name(mode: WeaponMode): string
     return "icon_unarmed"
 end
 
-function Sim.build_wheel_slots(tab: WheelTab, cfg: OppressorConfig, state: OppressorState): { WheelSlot }
-    local missile_sub = if cfg.infinite_missiles
-        then "INF"
-        else string.format("%d / %d", state.missiles_ammo, cfg.max_missiles)
+local function build_items_wheel_slots(cfg: OppressorConfig, state: OppressorState, missile_sub: string): { WheelSlot }
+    local cm_label = if cfg.countermeasure_mode == "CHAFF"
+        then "DEPLOY CHAFF"
+        elseif cfg.countermeasure_mode == "SMOKE" then "DEPLOY SMOKE"
+        elseif cfg.countermeasure_mode == "NONE" then "CM: NONE"
+        else "DEPLOY FLARES"
+    local cm_icon = if cfg.countermeasure_mode == "CHAFF" then "icon_chaff" else "icon_flares"
+    return {
+        {
+            id = "DEPLOY_CM",
+            label = cm_label,
+            sublabel = string.format("%d / %d", state.cm_ammo, cfg.max_countermeasures),
+            icon = cm_icon,
+            dx = 0.0,
+            dy = -1.0,
+        },
+        {
+            id = "SWAP_CM",
+            label = if cfg.countermeasure_mode == "CHAFF"
+                then "SWITCH TO SMOKE"
+                elseif cfg.countermeasure_mode == "SMOKE" then "SWITCH TO NONE"
+                elseif cfg.countermeasure_mode == "NONE" then "SWITCH TO FLARES"
+                else "SWITCH TO CHAFF",
+            sublabel = "CURRENT: " .. cfg.countermeasure_mode,
+            icon = if cfg.countermeasure_mode == "CHAFF" then "icon_flares" else "icon_chaff",
+            dx = -1.0,
+            dy = 0.0,
+        },
+        {
+            id = "RELOAD",
+            label = "RELOAD MISSILES",
+            sublabel = missile_sub,
+            icon = "icon_reload",
+            dx = 0.0,
+            dy = 1.0,
+        },
+        {
+            id = "TOGGLE_FLIGHT",
+            label = if state.flight_active then "SWITCH TO GROUND" else "ENGAGE HOVER FLIGHT",
+            sublabel = if state.flight_active then "ACTIVE: FLIGHT" else "ACTIVE: GROUND",
+            icon = "icon_flight",
+            dx = 1.0,
+            dy = 0.0,
+            accent = true,
+        },
+    }
+end
 
-    if tab == "ITEMS" then
-        local cm_label = if cfg.countermeasure_mode == "CHAFF"
-            then "DEPLOY CHAFF"
-            elseif cfg.countermeasure_mode == "SMOKE" then "DEPLOY SMOKE"
-            elseif cfg.countermeasure_mode == "NONE" then "CM: NONE"
-            else "DEPLOY FLARES"
-        local cm_icon = if cfg.countermeasure_mode == "CHAFF" then "icon_chaff" else "icon_flares"
-        return {
-            {
-                id = "DEPLOY_CM",
-                label = cm_label,
-                sublabel = string.format("%d / %d", state.cm_ammo, cfg.max_countermeasures),
-                icon = cm_icon,
-                dx = 0.0,
-                dy = -1.0,
-            },
-            {
-                id = "SWAP_CM",
-                label = if cfg.countermeasure_mode == "CHAFF"
-                    then "SWITCH TO SMOKE"
-                    elseif cfg.countermeasure_mode == "SMOKE" then "SWITCH TO NONE"
-                    elseif cfg.countermeasure_mode == "NONE" then "SWITCH TO FLARES"
-                    else "SWITCH TO CHAFF",
-                sublabel = "CURRENT: " .. cfg.countermeasure_mode,
-                icon = if cfg.countermeasure_mode == "CHAFF" then "icon_flares" else "icon_chaff",
-                dx = -1.0,
-                dy = 0.0,
-            },
-            {
-                id = "RELOAD",
-                label = "RELOAD MISSILES",
-                sublabel = missile_sub,
-                icon = "icon_reload",
-                dx = 0.0,
-                dy = 1.0,
-            },
-            {
-                id = "TOGGLE_FLIGHT",
-                label = if state.flight_active then "SWITCH TO GROUND" else "ENGAGE HOVER FLIGHT",
-                sublabel = if state.flight_active then "ACTIVE: FLIGHT" else "ACTIVE: GROUND",
-                icon = "icon_flight",
-                dx = 1.0,
-                dy = 0.0,
-                accent = true,
-            },
-        }
-    end
-
+local function build_weapons_wheel_slots(cfg: OppressorConfig, missile_sub: string): { WheelSlot }
     local slot_homing: WheelSlot = {
         id = "HOMING",
         label = "HOMING MISSILES",
@@ -2535,6 +2669,16 @@ function Sim.build_wheel_slots(tab: WheelTab, cfg: OppressorConfig, state: Oppre
             dy = 0.7071,
         },
     }
+end
+
+function Sim.build_wheel_slots(tab: WheelTab, cfg: OppressorConfig, state: OppressorState): { WheelSlot }
+    local missile_sub = if cfg.infinite_missiles
+        then "INF"
+        else string.format("%d / %d", state.missiles_ammo, cfg.max_missiles)
+    if tab == "ITEMS" then
+        return build_items_wheel_slots(cfg, state, missile_sub)
+    end
+    return build_weapons_wheel_slots(cfg, missile_sub)
 end
 
 function Sim.find_wheel_slot_index(slots: { WheelSlot }, id: string): number

@@ -1392,7 +1392,7 @@ T.test("Terrorbyte Workshop: Dolla Dolla livery, wing colors, EMS supercharger, 
     T.fake("STREAMING::IS_MODEL_VALID", "b", true)
     T.fake("STREAMING::HAS_MODEL_LOADED", "b", true)
     T.fake("STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "b", true)
-    T.fake_seq("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "i32", { 11, 12, 13, 14 })
+    T.fake_seq("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "i32", { 11, 12, 13, 14, 15 })
     T.fake("GRAPHICS::DOES_PARTICLE_FX_LOOPED_EXIST", "b", true)
     T.fake("VISE::_CREATE_OBJECT", "i32", 1)
     T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "b", true)
@@ -1420,9 +1420,18 @@ T.test("Terrorbyte Workshop: Dolla Dolla livery, wing colors, EMS supercharger, 
     T.wait(900)
     T.logged("attached 3D shell oppressor2_shell")
 
-    -- At 0 km/h idle hover without throttle/boost, no Lazer flame PTFX sticks out
+    -- At 0 km/h idle hover without throttle/boost, subtle jet heat-haze runs cleanly with zero afterburner/nitrous flame
     local ptfx_idle = T.calls("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "u32,h,v3,v3,f32,b,b,b,b,i32")
-    T.equal(#ptfx_idle, 0, "idle hover at 0 km/h must not emit afterburner PTFX")
+    local idle_ab_count, idle_haze_count = 0, 0
+    for _, pc in ipairs(ptfx_idle) do
+        if pc[1] == 0xF9CAF3EA or pc[1] == 0xFBD74AF1 then
+            idle_ab_count += 1
+        elseif pc[1] == 0x2B726105 then
+            idle_haze_count += 1
+        end
+    end
+    T.equal(idle_ab_count, 0, "idle hover at 0 km/h must not emit afterburner or nitrous PTFX")
+    T.truthy(idle_haze_count >= 1, "idle hover must emit subtle jet heat-haze PTFX (veh_plane_exhaust_jet)")
 
     T.clear_events()
     vise.events.emit("oppressor_mk2:cycle_livery")
@@ -1472,6 +1481,7 @@ T.test("Terrorbyte Workshop: Dolla Dolla livery, wing colors, EMS supercharger, 
     T.truthy(saw_main_ab and saw_boost_ab and saw_nitrous, "expected Lazer afterburner & nitrous PTFX on rear nozzles")
     T.truthy(#T.calls("GRAPHICS::SET_PARTICLE_FX_LOOPED_COLOUR", "i32,f32,f32,f32,b") >= 2, "expected PTFX color updates")
     T.truthy(#T.calls("GRAPHICS::SET_PARTICLE_FX_LOOPED_EVOLUTION", "i32,u32,f32,b") >= 2, "expected PTFX throttle evolution updates")
+    T.truthy(#T.calls("CAMERA::SHAKE_GAMEPLAY_CAM", "u32,f32") >= 1, "expected boost camera shake kick")
 
     vise.events.emit("oppressor_mk2:cycle_headlight")
     T.wait(60)
@@ -1485,6 +1495,7 @@ T.test("Terrorbyte Workshop: Dolla Dolla livery, wing colors, EMS supercharger, 
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
     T.truthy(#T.calls("GRAPHICS::STOP_PARTICLE_FX_LOOPED", "i32,b") >= 2, "restore must stop active looped PTFX handles")
+    T.truthy(#T.calls("CAMERA::STOP_GAMEPLAY_CAM_SHAKING", "b") >= 1, "restore/stop_boost must stop camera shake cleanly")
 end)
 
 T.test("hover downwash dust/water spray and smoke countermeasure screen", function()
@@ -1493,7 +1504,7 @@ T.test("hover downwash dust/water spray and smoke countermeasure screen", functi
     T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_FX)
     T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 0.0, 0.0, 11.1)
     T.fake("STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "b", true)
-    T.fake_seq("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "i32", { 21, 22, 23 })
+    T.fake_seq("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "i32", { 21, 22, 23, 24 })
     T.fake("GRAPHICS::DOES_PARTICLE_FX_LOOPED_EXIST", "b", true)
     T.press("F6")
     T.wait(180)
@@ -1536,12 +1547,339 @@ T.test("hover downwash dust/water spray and smoke countermeasure screen", functi
     T.press("G")
     T.wait(260)
     T.logged("deployed SMOKE")
+    local ptfx_smoke = T.calls("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "u32,h,v3,v3,f32,b,b,b,b,i32")
+    local saw_smoke_ptfx = false
+    for _, pc in ipairs(ptfx_smoke) do
+        if pc[1] == 0xC839B2AF then
+            saw_smoke_ptfx = true
+            break
+        end
+    end
+    T.truthy(saw_smoke_ptfx, "expected native ped_parachute_smoke_trail PTFX on SMOKE countermeasure")
+    T.truthy(#T.calls("GRAPHICS::SET_PARTICLE_FX_LOOPED_COLOUR", "i32,f32,f32,f32,b") >= 1, "expected smoke PTFX color tinting")
 
     T.pad_hold("LB"); T.wait(40); T.pad_press("RB"); T.wait(40)
     T.pad_axis("RX", -1.0); T.pad_axis("RY", 0.0); T.wait(40); T.pad_release("LB"); T.pad_axis("RX", 0.0)
     T.wait(40)
     T.pad_hold("LB"); T.wait(40); T.pad_press("RB"); T.wait(40)
     T.pad_axis("RX", -1.0); T.pad_axis("RY", 0.0); T.wait(40); T.pad_release("LB"); T.pad_axis("RX", 0.0)
+    T.wait(40)
+
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+end)
+
+T.test("MC Recall teleports parked Oppressor nearby (or spawns if none) and toggles Compact/Full HUD", function()
+    local BIKE_RECALL = 788
+    setup_base_world()
+
+    -- With no existing bike, MC Recall falls back cleanly to spawning
+    T.clear_events()
+    vise.events.emit("oppressor_mk2:recall")
+    T.wait(60)
+    T.truthy(#T.calls("STREAMING::REQUEST_MODEL", "u64") >= 1, "recall with no bike must fall back to begin_spawn")
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(40)
+
+    -- Convert a bike, dismount at a new position, and verify recall teleports the parked bike
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_RECALL)
+    T.press("F6")
+    T.wait(80)
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", 0)
+    T.wait(120)
+
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 100.0, 200.0, 10.0)
+    T.fake("ENTITY::GET_ENTITY_HEADING", "f32", 0.0)
+    T.clear_events()
+    vise.events.emit("oppressor_mk2:recall")
+    T.wait(80)
+
+    local recalled = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "recall" then
+            recalled = true
+            break
+        end
+    end
+    T.truthy(recalled, "expected recall action event")
+    local tp_calls = T.calls("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32")
+    local saw_near_player = false
+    for _, tc in ipairs(tp_calls) do
+        if math.abs(tc[2].x - 100.0) < 1.0 and math.abs(tc[2].y - 204.5) < 1.0 then
+            saw_near_player = true
+            break
+        end
+    end
+    T.truthy(saw_near_player, "expected MC Recall to teleport Oppressor ~4.5m ahead of player")
+
+    -- Toggle HUD Style COMPACT <-> FULL via event
+    T.clear_events()
+    vise.events.emit("oppressor_mk2:toggle_hud_style")
+    T.wait(60)
+    local hud_full = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "hud_style" and ev.payload.detail == "full" then
+            hud_full = true
+            break
+        end
+    end
+    T.truthy(hud_full, "expected hud_style=full action event")
+
+    T.clear_events()
+    vise.events.emit("oppressor_mk2:toggle_hud_style")
+    T.wait(60)
+    local hud_compact = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "hud_style" and ev.payload.detail == "compact" then
+            hud_compact = true
+            break
+        end
+    end
+    T.truthy(hud_compact, "expected hud_style=compact action event")
+
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+end)
+
+T.test("native PTFX missile & flare trails update offsets and clean up on restore", function()
+    local BIKE_PTFX = 799
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_PTFX)
+    T.fake("STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "b", true)
+    T.fake_seq("GRAPHICS::_START_PTFX_LOOPED_AT_COORD", "i32", { 41, 42, 43, 44 })
+    T.fake("GRAPHICS::DOES_PARTICLE_FX_LOOPED_EXIST", "b", true)
+
+    T.press("F6")
+    T.wait(60)
+    T.press("R")
+    T.wait(40)
+
+    -- Deploy flares -> proj_trail_flare coord PTFX
+    T.press("G")
+    T.wait(120)
+    local coord_fx = T.calls("GRAPHICS::_START_PTFX_LOOPED_AT_COORD", "u32,v3,v3,f32,b,b,b,b,i32")
+    local saw_flare_trail = false
+    for _, pc in ipairs(coord_fx) do
+        if pc[1] == 0x49F42BA9 then
+            saw_flare_trail = true
+            break
+        end
+    end
+    T.truthy(saw_flare_trail, "expected native proj_trail_flare PTFX on falling flares")
+
+    -- Switch to dumbfire missiles and launch -> proj_trail_missile coord PTFX + offset updates
+    T.press("Q")
+    T.wait(40)
+    vise.events.emit("oppressor_mk2:fire")
+    T.wait(120)
+    local msl_fx = T.calls("GRAPHICS::_START_PTFX_LOOPED_AT_COORD", "u32,v3,v3,f32,b,b,b,b,i32")
+    local saw_missile_trail = false
+    for _, pc in ipairs(msl_fx) do
+        if pc[1] == 0xDD6CD84F then
+            saw_missile_trail = true
+            break
+        end
+    end
+    T.truthy(saw_missile_trail, "expected native proj_trail_missile PTFX on active missile")
+    T.truthy(#T.calls("GRAPHICS::SET_PARTICLE_FX_LOOPED_OFFSETS", "i32,v3,v3") >= 2, "expected offset updates for moving trails")
+
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+    T.truthy(#T.calls("GRAPHICS::STOP_PARTICLE_FX_LOOPED", "i32,b") >= 3, "expected flare & missile trail PTFX cleanup on restore")
+end)
+
+T.test("rapid paint swaps coalesce intermediate colors, reap late in-flight parts, and retry stubborn deletes", function()
+    local BIKE_RAPID = 789
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_RAPID)
+    T.fake("STREAMING::IS_MODEL_VALID", "b", true)
+    T.fake("STREAMING::HAS_MODEL_LOADED", "b", true)
+    T.fake("VISE::_CREATE_OBJECT", "i32", 1)
+    T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "b", true)
+
+    -- 1. Mount initial black Oppressor Mk II shell and all parts (701..706)
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 701, 702, 703, 704, 705, 706 })
+    T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
+        tonumber(vise.mm3_64("pulsebike")),
+        tonumber(vise.mm3_64("oppressor2_shell")),
+        tonumber(vise.mm3_64("oppressor2_wing_l")),
+        tonumber(vise.mm3_64("oppressor2_wing_r")),
+        tonumber(vise.mm3_64("oppressor2_fins_l")),
+        tonumber(vise.mm3_64("oppressor2_fins_r")),
+        tonumber(vise.mm3_64("oppressor2_pod_rockets")),
+    })
+    T.press("F6")
+    T.wait(800)
+    T.logged("attached 3D shell oppressor2_shell")
+
+    -- 2. Cycle to White -> attach shell 707, then leave oppressor2_wing_l_white unmaterialized in "finding"
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 707, 0, 0, 0, 0, 0, 0, 0 })
+    T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
+        tonumber(vise.mm3_64("pulsebike")),
+        tonumber(vise.mm3_64("oppressor2_shell_white")),
+    })
+    vise.events.emit("oppressor_mk2:cycle_paint")
+    T.wait(150)
+    T.logged("attached 3D shell oppressor2_shell_white")
+
+    -- 3. Rapidly cycle Red -> Blue -> Gold while white wing_l is still in flight
+    T.fake("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", 0)
+    local create_before_burst = #T.calls("VISE::_CREATE_OBJECT", "u64,v3,b")
+    vise.events.emit("oppressor_mk2:set_paint", "red")
+    T.wait(20)
+    vise.events.emit("oppressor_mk2:set_paint", "blue")
+    T.wait(20)
+    vise.events.emit("oppressor_mk2:set_paint", "gold")
+    T.wait(20)
+    T.equal(#T.calls("VISE::_CREATE_OBJECT", "u64,v3,b"), create_before_burst, "rapid paint burst must coalesce before calling _CREATE_OBJECT")
+
+    -- 4. Late-arriving white wing_l (799) materializes during settle window -> must be reaped, never attached
+    local del_before_reap = #T.calls("OBJECT::DELETE_OBJECT", "buf")
+    local vis_before_reap = #T.calls("ENTITY::SET_ENTITY_VISIBLE", "h,b")
+    local mis_before_reap = #T.calls("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b")
+    local def_before_reap = #T.calls("ENTITY::_DELETE_ENTITY_DEFERRED", "h")
+    T.fake("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", 799)
+    T.fake("ENTITY::GET_ENTITY_MODEL", "u64", tonumber(vise.mm3_64("oppressor2_wing_l_white")))
+    T.wait(100)
+    T.fake("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", 0)
+
+    local all_att = T.calls("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32")
+    for _, ac in ipairs(all_att) do
+        T.truthy(ac[1] ~= 799, "stale late-arriving handle 799 must never be attached")
+    end
+
+    T.truthy(#T.calls("OBJECT::DELETE_OBJECT", "buf") > del_before_reap, "expected orphan handle 799 deleted immediately")
+    local vis_calls = T.calls("ENTITY::SET_ENTITY_VISIBLE", "h,b")
+    local hid_orphan = false
+    for i = vis_before_reap + 1, #vis_calls do
+        if vis_calls[i][1] == 799 and vis_calls[i][2] == false then
+            hid_orphan = true
+            break
+        end
+    end
+    T.truthy(hid_orphan, "expected orphan handle 799 hidden immediately before delete")
+
+    local mis_calls = T.calls("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b")
+    local claimed_orphan = false
+    for i = mis_before_reap + 1, #mis_calls do
+        if mis_calls[i][1] == 799 and mis_calls[i][2] == true and mis_calls[i][3] == true then
+            claimed_orphan = true
+            break
+        end
+    end
+    T.truthy(claimed_orphan, "expected SET_ENTITY_AS_MISSION_ENTITY(true, true) before deleting orphan")
+
+    local def_calls = T.calls("ENTITY::_DELETE_ENTITY_DEFERRED", "h")
+    local deferred_orphan = false
+    for i = def_before_reap + 1, #def_calls do
+        if def_calls[i][1] == 799 then
+            deferred_orphan = true
+            break
+        end
+    end
+    T.truthy(deferred_orphan, "expected _DELETE_ENTITY_DEFERRED fallback when entity still exists")
+
+    -- 5. After settle window, final Gold shell (708) + parts (709..712) attach and stubborn deletes retry
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 708, 709, 710, 711, 712 })
+    T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
+        tonumber(vise.mm3_64("pulsebike")),
+        tonumber(vise.mm3_64("oppressor2_shell_gold")),
+        tonumber(vise.mm3_64("oppressor2_wing_l_gold")),
+        tonumber(vise.mm3_64("oppressor2_wing_r_gold")),
+        tonumber(vise.mm3_64("oppressor2_fins_l_gold")),
+        tonumber(vise.mm3_64("oppressor2_fins_r_gold")),
+    })
+    T.wait(1000)
+    T.logged("attached 3D shell oppressor2_shell_gold")
+
+    local red_hash = tonumber(vise.mm3_64("oppressor2_shell_red"))
+    local blue_hash = tonumber(vise.mm3_64("oppressor2_shell_blue"))
+    for _, cc in ipairs(T.calls("VISE::_CREATE_OBJECT", "u64,v3,b")) do
+        T.truthy(cc[1] ~= red_hash and cc[1] ~= blue_hash, "intermediate red/blue shells must never be spawned")
+    end
+
+    local retry_del_entity = T.calls("ENTITY::DELETE_ENTITY", "buf")
+    T.truthy(#retry_del_entity >= 1, "expected stubborn delete reaper to retry ENTITY::DELETE_ENTITY when DOES_ENTITY_EXIST stays true")
+
+    vise.events.emit("oppressor_mk2:set_paint", "black")
+    T.wait(40)
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+end)
+
+T.test("fires native GTA VI Lazer rocket (0x45EAE10D) on dumbfire, SM-69 (0x3DB03763) on MG, and keeps steered homing on lock", function()
+    local BIKE_LAZER = 790
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_LAZER)
+    T.fake("WEAPON::IS_WEAPON_VALID", "b", true)
+    T.fake("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", "i32", 88)
+    T.fake("SHAPETEST::GET_SHAPE_TEST_RESULT", "u32", 2)
+    T.fake_out_buf("SHAPETEST::GET_SHAPE_TEST_RESULT", 2, "i32", 1)
+    T.fake_out_buf("SHAPETEST::GET_SHAPE_TEST_RESULT", 3, "v3", 0.0, 140.0, 12.0)
+
+    T.press("F6")
+    T.wait(60)
+
+    -- 1. Dumbfire MISSILES -> fires native Lazer rocket (0x45EAE10D) cleared ahead of nose toward LOS hit
+    T.press("Q")
+    T.wait(40)
+    T.press("LMB")
+    T.wait(60)
+
+    local shots = T.calls("MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS", "v3,v3,i32,b,u32,h,b,f32,b")
+    T.truthy(#shots >= 1, "expected SHOOT_SINGLE_BULLET_BETWEEN_COORDS call for native Lazer rocket")
+    local lr = shots[#shots]
+    T.equal(lr[5], 0x45EAE10D)
+    T.equal(lr[3], 90)
+    T.equal(lr[6], PED_HANDLE)
+    T.near(lr[8], -1.0, 1e-4)
+    T.truthy(lr[1].y >= 3.0, "expected speed-cleared launch origin ahead of bike nose")
+    T.near(lr[2].y, 140.0, 0.1)
+
+    -- 2. STANDARD_MG -> uses verified native SM-69 gun hash (0x3DB03763) when valid
+    T.press("Q")
+    T.wait(40)
+    T.press("Q")
+    T.wait(40)
+    T.press("LMB")
+    T.wait(60)
+
+    local mg_shots = T.calls("MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS", "v3,v3,i32,b,u32,h,b,f32,b")
+    T.truthy(#mg_shots > #shots, "expected SM-69 bullet shot")
+    local sm = mg_shots[#mg_shots]
+    T.equal(sm[5], 0x3DB03763)
+    T.near(sm[8], -1.0, 1e-4)
+
+    -- 3. HOMING locked onto hostile vehicle -> stays on steered homing sim + casts warm rocket glow + detonates
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_LAZER)
+    T.fake("WEAPON::IS_WEAPON_VALID", "b", true)
+    T.press("F6")
+    T.wait(60)
+
+    local bullets_before_lock = #T.calls("MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS", "v3,v3,i32,b,u32,h,b,f32,b")
+    fire_at_hostile_vehicle()
+    T.wait(850)
+
+    local bullets_after_lock = #T.calls("MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS", "v3,v3,i32,b,u32,h,b,f32,b")
+    T.equal(bullets_after_lock, bullets_before_lock, "locked homing shot must use steered missile sim instead of unguided Lazer bullet")
+
+    local lights = T.calls("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "u64,u64,i32,i32,i32")
+    local saw_rocket_glow = false
+    for _, lc in ipairs(lights) do
+        if lc[3] == 255 and lc[4] == 165 and lc[5] == 55 then
+            saw_rocket_glow = true
+            break
+        end
+    end
+    T.truthy(saw_rocket_glow, "expected warm orange rocket motor glow along steered homing trajectory")
+
+    local exps = T.calls("FIRE::ADD_OWNED_EXPLOSION", "h,v3,i32,f32,b,b,f32")
+    T.truthy(#exps >= 1, "expected guided missile detonation")
+    T.equal(exps[#exps][3], 38)
+    T.near(exps[#exps][2].y, 65.0, 0.1)
 
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)

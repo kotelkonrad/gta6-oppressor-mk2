@@ -27,6 +27,8 @@ try {
     python $Validator --strict --check `
         "oppressor_mk2.luau" `
         "lib\oppressor_mk2_sim.luau" `
+        "lib\oppressor_mk2_ptfx.luau" `
+        "lib\oppressor_mk2_hud.luau" `
         "tests\oppressor_mk2_sim.test.luau" `
         "tests\oppressor_mk2.test.luau"
     if ($LASTEXITCODE -ne 0) { throw "Luau validation failed with exit code $LASTEXITCODE" }
@@ -50,6 +52,8 @@ try {
         "LICENSE",
         ".gitignore",
         "lib\oppressor_mk2_sim.luau",
+        "lib\oppressor_mk2_ptfx.luau",
+        "lib\oppressor_mk2_hud.luau",
         "tests\oppressor_mk2_sim.test.luau",
         "tests\oppressor_mk2.test.luau",
         "tools\prepare_oppressor2_mesh.py",

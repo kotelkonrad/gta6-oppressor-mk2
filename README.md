@@ -2,14 +2,15 @@
 
 A full-featured **Oppressor Mk II** hoverbike mod for **Grand Theft Auto VI (build `1.0.2.1`)**, built on **[VISE](https://github.com/letilav0/VISE) (VI Script Extender)**.
 
-> **Legal & Asset Notice:** This repository contains only original Luau scripts, build tools, tests, and procedurally generated UI sprites. **No copyrighted Rockstar Games binaries or proprietary system fonts** are included or redistributed. The mod works out of the box on GTA VI's built-in `pulsebike`; optional 3D Oppressor Mk II geometry (175 compiled archetypes: 25 glossy + 8 matte paint shells, 6 3D liveries including Dolla Dolla `$100` bills, 33 painted variants each of lower wings and upper aero blades, swappable nose weapon pods, and EMS engine block) plus sound effects can be compiled locally from your own legal copies of GTA V and GTA VI.
+> **Legal & Asset Notice:** This repository contains only original Luau scripts, build tools, tests, and procedurally generated UI sprites. **No copyrighted Rockstar Games binaries or proprietary system fonts** are included or redistributed. The mod works out of the box on GTA VI's built-in `pulsebike`; optional 3D Oppressor Mk II geometry (199 compiled archetypes: 25 glossy + 8 matte paint shells, 6 3D liveries including Dolla Dolla `$100` bills, 33 painted + 6 livery variants each of lower wings and upper aero blades, swappable nose weapon pods, and EMS engine block) plus sound effects can be compiled locally from your own legal copies of GTA V and GTA VI.
 
 ---
 
 ## Features
 
-- **Instant Spawn & Conversion (`End` / `F6`)**
+- **Instant Spawn, Conversion & MC Recall (`End` / `F6` / Menu)**
   - Press `End` to spawn an Oppressor Mk II and mount immediately (or `F6` to convert/revert the bike you are currently riding).
+  - **MC Recall**: Trigger `Recall Oppressor (MC)` from the menu (`vise-menu` / ImGui) or `oppressor_mk2:recall` event to teleport your parked Oppressor Mk II cleanly beside you (or spawn a fresh one if none exists).
   - Automatically detects a standalone `oppressor2` add-on or the compiled **`oppressor2_shell`** + animated wing/fin drawables via `STREAMING::IS_MODEL_VALID`. Falls back seamlessly to `pulsebike` if no 3D add-on files are installed.
   - Hides the donor bike via `ENTITY::SET_ENTITY_ALPHA(..., 0, false)` while keeping the rider and attached 3D shell visible; cleanly restores physics, visibility, and alpha on revert (`F6`).
 - **Hover, Flight, Wall-Hover & Parked Anti-Drift Physics (`X`)**
@@ -21,7 +22,7 @@ A full-featured **Oppressor Mk II** hoverbike mod for **Grand Theft Auto VI (bui
   - **Straight-Line Yaw Stability**: Locks unintended donor bike wobble when cruising straight on gamepad `RT` / `LT`.
   - **Parked Anti-Drift Anchor & Freeze**: Dismounting keeps the Oppressor Mk II anchored in place and upright (`FREEZE_ENTITY_POSITION` once settled), automatically unfreezing the moment you enter or remount it.
 - **Rocket Boost (`E` / `LS` / `L3`)**
-  - Single-pulse 3D pitched jet boost raising the speed cap to ~**217 km/h (135 mph)** for **~1.15 s**, accompanied by rear nozzle lighting, camera AnimPostFX, and turbine audio.
+  - Single-pulse 3D pitched jet boost raising the speed cap to ~**217 km/h (135 mph)** for **~1.15 s**, accompanied by rear nozzle lighting, camera AnimPostFX, subtle `CAMERA::SHAKE_GAMEPLAY_CAM` kick, and turbine audio.
   - Recharges when easing throttle below ~55% (or continuously with **Easy Boost Recharge** enabled).
 - **GTA VI Lazer-Style Weapon & Items Wheel (`LB`/`L1` hold or `Tab` hold)**
   - Frosted-glass radial wheel with **`WEAPONS | ITEMS`** tabs (`RB` / `R1` / `E` to switch tabs), procedural metallic SDF icons, `0.30x` slow-motion, camera-look lock, and top-center quick-switch toast.
@@ -37,17 +38,17 @@ A full-featured **Oppressor Mk II** hoverbike mod for **Grand Theft Auto VI (bui
 - **Working Countermeasures (`G` or Wheel -> Items)**
   - **Flares**: Launches dual-side 3D falling flare projectiles with visible flare explosions, dynamic 3D lighting, screen-projected flare cores, and active homing-missile diversion.
   - **Chaff**: Releases an expanding 6-cluster spark & smoke cloud plus a 6-second **`CHAFF JAMMER ACTIVE`** HUD banner blocking missile lock-on.
-  - **Colored Smoke Screen (`SMOKE`) & `NONE`**: 11 GTA Online smoke trail colors (`White`, `Black`, `Blue`, `Yellow`, `Purple`, `Orange`, `Green`, `Red`, `Pink`, `Brown`, and cycling `Patriot` R/W/B) with continuous 3D plume & audio cue.
+  - **Colored Smoke Screen (`SMOKE`) & `NONE`**: 11 GTA Online smoke trail colors (`White`, `Black`, `Blue`, `Yellow`, `Purple`, `Orange`, `Green`, `Red`, `Pink`, `Brown`, and cycling `Patriot` R/W/B) using native `core` / `ped_parachute_smoke_trail` PTFX tinted live via `SET_PARTICLE_FX_LOOPED_COLOUR` & audio cue.
   - Holds 20 charges (`R` / `D-Pad Left` refills both missiles and countermeasures).
-- **Full Terrorbyte Workshop: 75 GTA VI Paints, 6 Liveries, Armor, EMS Engine & Headlights**
-  - **75 Official GTA VI Vehicle Paints & Colored Blades/Wings**: Mapped across **Classic, Metallic, Matte, Metals, and Anodized** finishes (backed by **25 glossy** and **8 matte** compiled 3D body shells plus **132 matching lower-wing and upper-blade variants** so you can match body paint or set an independent **Blade / Wing Color**).
-  - **6 3D Liveries**: `None`, **Dolla Dolla (`$100` bills)**, **Blue Tartan**, **Naval Shark Teeth**, **Urban Splatter**, **Digital Camo**, and **Velocity Racing** rendered via subdivided vertex-colored `.zdr` geometry with zero `.ttpf` mutation.
+- **Full Terrorbyte Workshop: 75 GTA VI Paints, 6 Liveries, Livery Wings/Blades, Armor, EMS Engine & Headlights**
+  - **75 Official GTA VI Vehicle Paints & Colored Blades/Wings**: Mapped across **Classic, Metallic, Matte, Metals, and Anodized** finishes (backed by **25 glossy** and **8 matte** compiled 3D body shells plus **132 painted** and **24 matching livery** lower-wing and upper-blade variants so liveries extend onto wings and upper blades automatically when **Blade / Wing Color** is set to **Match Body / Livery**).
+  - **6 3D Liveries**: `None`, **Dolla Dolla (`$100` bills)**, **Blue Tartan**, **Naval Shark Teeth**, **Urban Splatter**, **Digital Camo**, and **Velocity Racing** rendered via subdivided vertex-colored `.zdr` geometry across the main shell, lower wings, and upper aero blades with zero `.ttpf` mutation.
   - **Swappable 3D Nose Weapon Pods & EMS Supercharger**: Nose pod swaps dynamically (`oppressor2_pod_rockets` / `oppressor2_pod_cannon` / `oppressor2_pod_mg`) to match your Terrorbyte loadout; EMS Engine Upgrades (Stock to Level 4) scale acceleration `1.00x–1.20x` and mount the `oppressor2_engine_a` supercharger block.
   - **Armor Plating & Arena War Headlights**: Armor Upgrades (0–100%) reinforce chassis/engine health floor; Headlights cycle `Stock`, `Xenon`, and 12 Arena War colored beams (`Blue`, `Electric Blue`, `Mint Green`, `Lime Green`, `Yellow`, `Golden Shower`, `Orange`, `Red`, `Pony Pink`, `Hot Pink`, `Purple`, `Blacklight`).
-  - **Lazer-Style Afterburner PTFX, Wing-Tuck Trick & Downwash FX**: Native GTA VI P-996 Lazer jet afterburner (`veh_core` / `veh_plane_afterburner`) on the lower nozzle driven smoothly by `throttle` & speed (off at `0 km/h` idle, vibrant violet plume at thrust) plus amber `veh_plane_afterburner` + `veh_exhaust_nitrous` flare on the upper booster during rocket boost; optional `Wing-Tuck 208.7 km/h` air-speed toggle; subtle idle hover bob; hover downwash dust/water spray FX over land and water; and empty-ammo SFX.
-  - **Animated Upper Wings**: Lower landing skids (`wing_l` / `wing_r`) stay rigidly fixed like GTA Online; the 4 upper extendable blades (`fins_l` / `fins_r`, painted to match or contrast with the hull) stay retracted while hugging the surface/hovering low (~0.90 m), flare partway when pulling stick back to reverse gently, and unfold cleanly once lifted above ~2.15 m AGL.
-- **In-Game Workshop (`vise-menu`) & HUD (`O`)**
-  - Open `Insert` / `F4` (or `LB + D-Pad Right` / `RB + D-Pad Left` on controller) -> `Extensions & Custom Menus` -> `Oppressor Mk II` to switch paint categories, paints, liveries, armor, EMS engine tuning, countermeasures, smoke colors, headlights, Terrorbyte weapon loadouts (`ALL`, `MISSILES`, `EXPLOSIVE_CANNON`, `STANDARD_MG`), wing-tuck air speed, hover sink, boost recharge, HUD units (`KM/H` / `MPH`), unlimited ammo, and shell attach offsets — all saved automatically via `vise.storage`.
+  - **Full Native GTA VI PTFX Suite, Wing-Tuck Trick & Downwash FX**: Native GTA VI P-996 Lazer jet afterburner (`veh_core` / `veh_plane_afterburner`) on the lower nozzle driven smoothly by `throttle` & speed (off at `0 km/h` idle with subtle `veh_plane_exhaust_jet` heat-haze distortion, vibrant violet plume at thrust) plus amber `veh_plane_afterburner` + `veh_exhaust_nitrous` flare on the upper booster during rocket boost; native `weap_core` trails on active missiles (`proj_trail_missile`) & flares (`proj_trail_flare`); electric spark particles (`veh_damage_console_electric_sparks`) on Chaff clouds; `ped_parachute_smoke_trail` colored smoke; optional `Wing-Tuck 208.7 km/h` air-speed toggle; subtle idle hover bob; silent hover downwash dust/water spray FX over land and water; and empty-ammo SFX.
+  - **Animated Upper Wings**: Lower landing skids (`wing_l` / `wing_r`) stay rigidly fixed like GTA Online; the 4 upper extendable blades (`fins_l` / `fins_r`, painted or livery-matched with the hull) stay retracted while hugging the surface/hovering low (~0.90 m), flare partway when pulling stick back to reverse gently, and unfold cleanly once lifted above ~2.15 m AGL.
+- **In-Game Workshop (`vise-menu`) & Compact / Full HUD (`O`)**
+  - Open `Insert` / `F4` (or `LB + D-Pad Right` / `RB + D-Pad Left` on controller) -> `Extensions & Custom Menus` -> `Oppressor Mk II` to switch between **Compact** (minimalist GTA VI bottom-right glass pill) and **Full** telemetry HUD styles, trigger **MC Recall**, switch paint categories, paints, liveries, armor, EMS engine tuning, countermeasures, smoke colors, headlights, Terrorbyte weapon loadouts (`ALL`, `MISSILES`, `EXPLOSIVE_CANNON`, `STANDARD_MG`), wing-tuck air speed, hover sink, boost recharge, HUD units (`KM/H` / `MPH`), unlimited ammo, and shell attach offsets — all saved automatically via `vise.storage`.
 
 ---
 
@@ -76,7 +77,7 @@ $dst = "C:\path\to\your\game-runner"
 
 New-Item -ItemType Directory -Force -Path "$dst\scripts\lib", "$dst\scripts\oppressor_mk2_ui", "$dst\scripts\oppressor_mk2_sfx" | Out-Null
 Copy-Item -Force ".\oppressor_mk2.luau" "$dst\scripts\oppressor_mk2.luau"
-Copy-Item -Force ".\lib\oppressor_mk2_sim.luau" "$dst\scripts\lib\oppressor_mk2_sim.luau"
+Copy-Item -Force ".\lib\*.luau" "$dst\scripts\lib\"
 Copy-Item -Force ".\oppressor_mk2_ui\*.png" "$dst\scripts\oppressor_mk2_ui\"
 ```
 
@@ -115,7 +116,7 @@ To replace the visual donor bike with the actual 3D **Oppressor Mk II** shell, D
 3. **Extract GTA VI donor files (`Prop_Am_Camera_Action_01a.#dr` & `am_electronics.#typ`):**
    Using **OpenRAGE** GUI or `openrage-cli`, extract these two donor resources from your GTA VI `levels.rpf` (`levels/americas/props/electronics/am_electronics` and `am_electronics_metadata`) into `assets_gtav/donor/` (or a temporary `<donor_dir>`).
 
-4. **Compile all 175 `.zdr` drawables and `am_electronics.ztyp`:**
+4. **Compile all 199 `.zdr` drawables and `am_electronics.ztyp`:**
    ```powershell
    python -I tools/build_oppressor2_glossy.py `
      --vise-stream-prop "$env:VISE_DIR\scripts\stream-prop" `
@@ -178,9 +179,11 @@ To add Oppressor Mk II turbine, hover, boost, RPG missile launch, and lock-on WA
 
 ```text
 gta6-oppressor-mk2/
-├── oppressor_mk2.luau              # Main VISE runtime script (physics, VFX, audio, HUD, wheel, menu)
+├── oppressor_mk2.luau              # Main VISE runtime script (physics, controls, weapons, MC Recall, menu)
 ├── lib/
-│   └── oppressor_mk2_sim.luau      # Pure-Luau simulation, targeting, loadout & wheel math (zero natives)
+│   ├── oppressor_mk2_sim.luau      # Pure-Luau simulation, targeting, loadout & wheel math (zero natives)
+│   ├── oppressor_mk2_ptfx.luau     # Native GTA VI looped PTFX lifecycle (afterburner, haze, smoke, trails)
+│   └── oppressor_mk2_hud.luau      # Pure `vise.ui.*` Compact/Full HUD, Lazer Weapon Wheel & reticle renderer
 ├── oppressor_mk2_ui/               # Pre-generated frosted-glass wheel frames, ring, vignette & 9 SDF icons
 ├── tests/
 │   ├── oppressor_mk2.test.luau     # End-to-end offline fake-host tests (vise_test)
@@ -189,7 +192,7 @@ gta6-oppressor-mk2/
 │   ├── build_oppressor2_ui.py      # Regenerates UI PNG sprites + copies optional local condensed font
 │   ├── build_oppressor2_cm_sfx.py  # Synthesizes flare/chaff/smoke & empty-ammo WAV SFX (32 kHz PCM16)
 │   ├── prepare_oppressor2_mesh.py   # Converts OpenRAGE glTF & liveries -> RAGE9-validated OBJ parts
-│   ├── build_oppressor2_glossy.py  # Compiles 175 glossy/matte/wing/livery/pod .zdr + am_electronics.ztyp
+│   ├── build_oppressor2_glossy.py  # Compiles 199 glossy/matte/wing/livery/pod .zdr + am_electronics.ztyp
 │   ├── build_oppressor2_zdr.ps1    # Single-shell PowerShell helper around OpenRAGE & stream_prop.py
 │   ├── prepare_oppressor2_audio.py  # Processes extracted GTA V WAVs into crossfaded 32 kHz loops/SFX
 │   └── package_release.ps1         # Validates, tests, scans paths/binaries & builds release zip under dist/
@@ -204,7 +207,7 @@ gta6-oppressor-mk2/
 
 ## Validation & Offline Tests
 
-Contributors and developers can validate strict Luau types, VISE native ABIs, and the full 48-test offline suite without launching GTA VI (requires local [VISE](https://github.com/letilav0/VISE)):
+Contributors and developers can validate strict Luau types, VISE native ABIs, and the full 50-test offline suite without launching GTA VI (requires local [VISE](https://github.com/letilav0/VISE)):
 
 ```powershell
 $env:VISE_DIR = "C:\path\to\VISE"
@@ -213,10 +216,12 @@ $env:VISE_DIR = "C:\path\to\VISE"
 python "$env:VISE_DIR\scripts\validate-luau-scripts.py" --strict --check `
   oppressor_mk2.luau `
   lib\oppressor_mk2_sim.luau `
+  lib\oppressor_mk2_ptfx.luau `
+  lib\oppressor_mk2_hud.luau `
   tests\oppressor_mk2.test.luau `
   tests\oppressor_mk2_sim.test.luau
 
-# 2. Full offline unit + fake-host integration suite (48 tests across 2 files)
+# 2. Full offline unit + fake-host integration suite (50 tests across 2 files)
 python "$env:VISE_DIR\scripts\vise-manage.py" test --verbose .
 ```
 

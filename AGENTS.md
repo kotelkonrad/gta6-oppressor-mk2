@@ -7,15 +7,17 @@ Canonical engineering instructions for human contributors and AI coding agents (
 
 ## 1. Repository Architecture & File Map
 
-- **`oppressor_mk2.luau`** — Main runtime VISE Luau script (`--!strict`): spawning (`End`), convert/revert (`F6`), hover/flight physics loop, parked anti-drift anchoring & freeze/unfreeze, rocket boost & thruster lights, homing/dumbfire/explosive MG/standard MG weapons, flare & chaff projectiles/VFX/decoy logic, Lazer-style `WEAPONS | ITEMS` radial wheel, optional 3D shell + animated upper wing attachment (`fins_l`/`fins_r`), 2D/3D audio triggers, DX12 HUD overlays, `vise.menu` Workshop integration, and `vise.storage` persistence.
-- **`lib/oppressor_mk2_sim.luau`** — Pure-Luau simulation, math, targeting, weapon loadout (`ALL`, `MISSILES`, `EXPLOSIVE_CANNON`, `STANDARD_MG`), and wheel slot logic (**zero native calls**; safe at init, tick, UI, and headless unit tests).
+- **`oppressor_mk2.luau`** — Main runtime VISE Luau script (`--!strict`): spawning (`End`), convert/revert (`F6`), **MC Recall**, hover/flight physics loop, parked anti-drift anchoring & freeze/unfreeze, rocket boost + camera shake, homing/dumbfire/explosive MG/standard MG weapons, flare/chaff/smoke decoys, Lazer-style `WEAPONS | ITEMS` radial wheel state, optional 3D shell + animated upper wing attachment (`fins_l`/`fins_r`), 2D/3D audio triggers, `vise.menu` Workshop integration, and `vise.storage` persistence.
+- **`lib/oppressor_mk2_sim.luau`** — Pure-Luau simulation, math, targeting, weapon loadout (`ALL`, `MISSILES`, `EXPLOSIVE_CANNON`, `STANDARD_MG`), HUD/workshop presets, and wheel slot logic (**zero native calls**; safe at init, tick, UI, and headless unit tests).
+- **`lib/oppressor_mk2_ptfx.luau`** — Native GTA VI looped PTFX manager (lower/upper afterburners, nitrous, idle jet heat-haze, silent dust/water downwash, colored parachute smoke trail, missile & flare trails, electric chaff sparks) + hot-reload handle persistence.
+- **`lib/oppressor_mk2_hud.luau`** — Pure `vise.ui.*` DX12 renderer (**zero native calls**) for the GTA VI Compact/Full HUD panels, Lazer radial wheel, quick-switch toast, Chaff banner, free-aim & lock-on reticles, and projected CM cores.
 - **`oppressor_mk2_ui/`** — Pre-generated frosted-glass weapon wheel frames, ring, vignette, and 9 procedural metallic SDF PNG icons. (`oppressor_mk2_ui/wheel_font.ttf` is gitignored — never commit proprietary OS fonts.)
-- **`tests/oppressor_mk2_sim.test.luau`** — Pure-Luau unit tests (17 tests) covering hover spring/damping, boost recharge, air sink, homing lock-on/interception, Terrorbyte weapon filtering, and wheel tabs/selection.
-- **`tests/oppressor_mk2.test.luau`** — End-to-end offline fake-host tests (`vise_test`, 19 tests) covering spawn (`End`), `oppressor2` vs `pulsebike` fallback, shell/wing attach & detach, straight-line gamepad stability, dismount anchor/freeze & vehicle-entry unfreeze, wheel open/slow-mo/fire latches/`LB+DPAD_RIGHT` passthrough, flares & chaff VFX, reload all, `vise-menu` sync/commands, `restore_all`, and `on_unload`.
+- **`tests/oppressor_mk2_sim.test.luau`** — Pure-Luau unit tests (22 tests) covering hover spring/damping, boost recharge, air sink, homing lock-on/interception, Terrorbyte loadouts, liveries, HUD styles, and wheel tabs/selection.
+- **`tests/oppressor_mk2.test.luau`** — End-to-end offline fake-host tests (`vise_test`, 28 tests) covering spawn (`End`), MC Recall, `oppressor2` vs `pulsebike` fallback, shell/wing attach & detach, straight-line gamepad stability, dismount anchor/freeze & vehicle-entry unfreeze, wheel open/slow-mo/fire latches/`LB+DPAD_RIGHT` passthrough, native PTFX trails/smoke/flares/chaff VFX, boost camera shake, HUD style toggle, `vise-menu` sync/commands, `restore_all`, and `on_unload`.
 - **`tools/build_oppressor2_ui.py`** — Regenerates the `oppressor_mk2_ui/*.png` sprite pack using only Python stdlib and optionally copies a local condensed font to `oppressor_mk2_ui/wheel_font.ttf`.
-- **`tools/build_oppressor2_cm_sfx.py`** — Synthesizes 32 kHz mono PCM16 WAVs (`oppressor_mk2_sfx/cm_flare.wav`, `cm_chaff.wav`) with zero copyrighted dependencies.
-- **`tools/prepare_oppressor2_mesh.py`** — Converts an OpenRAGE-exported GTA V `oppressor2.gltf` into RAGE9-validated Wavefront OBJs split into `body` (`oppressor2_shell*`), lower skids (`wing_l`/`wing_r`), and upper extendable wings (`fins_l`/`fins_r`).
-- **`tools/build_oppressor2_glossy.py`** — Compiles 14 glossy paint shells (`oppressor2_shell*.zdr`) + 4 wing/fin drawables (`oppressor2_{wing,fins}_{l,r}.zdr`) into `mods/stream/addon/` plus all 18 archetypes in `mods/stream/am_electronics.ztyp`.
+- **`tools/build_oppressor2_cm_sfx.py`** — Synthesizes 32 kHz mono PCM16 WAVs (`oppressor_mk2_sfx/cm_flare.wav`, `cm_chaff.wav`, `cm_smoke.wav`, `ammo_empty.wav`) with zero copyrighted dependencies.
+- **`tools/prepare_oppressor2_mesh.py`** — Converts an OpenRAGE-exported GTA V `oppressor2.gltf` + modkit `.yft`s and liveries into RAGE9-validated Wavefront OBJs split into `body` (`oppressor2_shell*`), 6 body liveries, lower skids (`wing_l`/`wing_r` + 6 liveries), upper extendable wings (`fins_l`/`fins_r` + 6 liveries), 3 nose weapon pods, and EMS engine block.
+- **`tools/build_oppressor2_glossy.py`** — Compiles 199 glossy/matte/livery/wing/pod `.zdr` drawables into `mods/stream/addon/` plus all 199 archetypes in `mods/stream/am_electronics.ztyp`.
 - **`tools/build_oppressor2_zdr.ps1`** — PowerShell helper around OpenRAGE donor extraction and single-shell `.zdr` + `.ztyp` building via VISE `stream_prop.py`.
 - **`tools/prepare_oppressor2_audio.py`** — Normalizes/resamples/crossfade-loops locally extracted GTA V WAVs into `oppressor_mk2_sfx/*.wav`.
 - **`mods/stream/README.txt`** — Notes on optional `vise-vfs.asi` 3D streaming files.
@@ -54,10 +56,12 @@ Always run BOTH offline checks cleanly after any edit (even doc/config/helper ch
 python "$env:VISE_DIR\scripts\validate-luau-scripts.py" --strict --check `
   oppressor_mk2.luau `
   lib\oppressor_mk2_sim.luau `
+  lib\oppressor_mk2_ptfx.luau `
+  lib\oppressor_mk2_hud.luau `
   tests\oppressor_mk2.test.luau `
   tests\oppressor_mk2_sim.test.luau
 
-# 2. Full offline unit + fake-host integration suite (36 passed, 0 failed across 2 files)
+# 2. Full offline unit + fake-host integration suite (50 passed, 0 failed across 2 files)
 python "$env:VISE_DIR\scripts\vise-manage.py" test --verbose .
 ```
 
@@ -151,7 +155,7 @@ Remove-Item -Recurse -Force $donor
 $dst = $env:GAME_RUNNER_DIR
 New-Item -ItemType Directory -Force -Path "$dst\scripts\lib", "$dst\scripts\oppressor_mk2_ui", "$dst\scripts\oppressor_mk2_sfx" | Out-Null
 Copy-Item -Force ".\oppressor_mk2.luau" "$dst\scripts\oppressor_mk2.luau"
-Copy-Item -Force ".\lib\oppressor_mk2_sim.luau" "$dst\scripts\lib\oppressor_mk2_sim.luau"
+Copy-Item -Force ".\lib\*.luau" "$dst\scripts\lib\"
 Copy-Item -Force ".\oppressor_mk2_ui\*.png" "$dst\scripts\oppressor_mk2_ui\"
 # Optional if font / SFX / 3D assets exist locally:
 # Copy-Item -Force ".\oppressor_mk2_ui\wheel_font.ttf" "$dst\scripts\oppressor_mk2_ui\wheel_font.ttf"

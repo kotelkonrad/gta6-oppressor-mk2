@@ -850,10 +850,17 @@ T.test("sim full GTA VI paint catalog, liveries, armor/EMS upgrades, smoke/headl
     T.equal(Sim.weapon_pod_model("EXPLOSIVE_CANNON"), "oppressor2_pod_cannon")
     T.equal(Sim.weapon_pod_model("STANDARD_MG"), "oppressor2_pod_mg")
 
-    -- 2b. Colored wings & upper extendable aero blades
-    T.equal(Sim.wing_color_label("match"), "Match Body Paint")
+    -- 2b. Colored wings & upper extendable aero blades (including matching body liveries)
+    T.equal(Sim.wing_color_label("match"), "Match Body / Livery")
     T.equal(Sim.wing_color_label("red"), "Red")
-    T.equal(Sim.part_model_for_config("wing_l", cfg), Sim.part_model_for_config("wing_l", { paint_color = cfg.paint_color, wing_color = "match" } :: any))
+    T.equal(Sim.part_model_for_config("wing_l", cfg), Sim.part_model_for_config("wing_l", { paint_color = cfg.paint_color, wing_color = "match", livery = "none" } :: any))
+    cfg.livery = "dolla"
+    cfg.wing_color = "match"
+    T.equal(Sim.part_model_for_config("wing_l", cfg), "oppressor2_wing_l_liv_dolla")
+    T.equal(Sim.part_model_for_config("fins_r", cfg), "oppressor2_fins_r_liv_dolla")
+    cfg.wing_color = "red"
+    T.equal(Sim.part_model_for_config("wing_l", cfg), "oppressor2_wing_l_red")
+    cfg.livery = "none"
     cfg.paint_color = "matte_blue"
     cfg.wing_color = "match"
     T.equal(Sim.part_model_for_config("fins_l", cfg), "oppressor2_fins_l_matte_blue")
@@ -912,4 +919,47 @@ T.test("sim full GTA VI paint catalog, liveries, armor/EMS upgrades, smoke/headl
     local out_wt = Sim.step_flight(s_wt, cfg, 0.05, { throttle = 1.0, steer = 0.0, climb = 0.0, airbrake = true }, p_wt, false, false)
     T.truthy(out_wt.vy > cfg.max_air_mps + 5.0 and out_wt.vy <= cfg.max_road_mps + 0.1, "wing-tuck must unlock road top speed in mid-air")
     T.equal(s_wt.wings_deployed, false)
+
+    -- 6. Compact vs Full HUD style defaults & sanitization
+    local def_cfg = Sim.clone_defaults()
+    T.equal(def_cfg.hud_style, "compact")
+    T.equal(Sim.hud_style_label(def_cfg.hud_style), "COMPACT")
+    T.equal(Sim.toggle_hud_style(def_cfg), "full")
+    T.equal(Sim.hud_style_label(def_cfg.hud_style), "FULL")
+    T.equal(Sim.sanitize_config({ hud_style = "full" }).hud_style, "full")
+    T.equal(Sim.sanitize_config({ hud_style = "invalid_hud" }).hud_style, "compact")
+end)
+
+T.test("sim consume_missile_shot enforces cooldown, ammo, pod alternation, and infinite_missiles", function()
+    local cfg = Sim.clone_defaults()
+    cfg.infinite_missiles = false
+    local st = Sim.new_state(cfg)
+    local start_ammo = st.missiles_ammo
+
+    local ok1, sign1 = Sim.consume_missile_shot(st, cfg)
+    T.equal(ok1, true)
+    T.equal(sign1, -1.0)
+    T.equal(st.missiles_ammo, start_ammo - 1)
+    T.equal(st.total_missiles_fired, 1)
+
+    local ok_cd, _ = Sim.consume_missile_shot(st, cfg)
+    T.equal(ok_cd, false, "cooldown must block back-to-back shot")
+
+    st.weapon_cooldown_s = 0.0
+    local ok2, sign2 = Sim.consume_missile_shot(st, cfg)
+    T.equal(ok2, true)
+    T.equal(sign2, 1.0, "pod sign must alternate on consecutive shots")
+    T.equal(st.missiles_ammo, start_ammo - 2)
+
+    st.weapon_cooldown_s = 0.0
+    st.missiles_ammo = 0
+    local ok_empty, _ = Sim.consume_missile_shot(st, cfg)
+    T.equal(ok_empty, false, "empty magazine must block shot when infinite_missiles is false")
+
+    cfg.infinite_missiles = true
+    local ok_inf, sign_inf = Sim.consume_missile_shot(st, cfg)
+    T.equal(ok_inf, true)
+    T.equal(sign_inf, -1.0)
+    T.equal(st.missiles_ammo, 0)
+    T.equal(st.total_missiles_fired, 3)
 end)
