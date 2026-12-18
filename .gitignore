@@ -44,3 +44,4 @@ desktop.ini
 *.bak
 *.tmp
 graphify-out/
+dist/

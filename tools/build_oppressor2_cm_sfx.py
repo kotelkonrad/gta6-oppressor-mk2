@@ -87,12 +87,47 @@ def synth_chaff() -> list[float]:
     return out
 
 
+def synth_ammo_empty() -> list[float]:
+    """Dry mechanical striker click + subtle low buzzer tone."""
+    dur = 0.14
+    n = int(dur * SR)
+    out = [0.0] * n
+    for i in range(n):
+        t = i / SR
+        click = 0.85 * math.exp(-t * 140.0) * math.sin(2.0 * math.pi * 920.0 * t)
+        buzz = 0.35 * math.exp(-t * 28.0) * math.sin(2.0 * math.pi * 185.0 * t)
+        out[i] = click + buzz
+    return out
+
+
+def synth_smoke() -> list[float]:
+    """Pressurized aerosol valve open + steady dense smoke hiss."""
+    rng = random.Random(303)
+    dur = 0.90
+    n = int(dur * SR)
+    out = [0.0] * n
+    lp = 0.0
+    hp_prev = 0.0
+    for i in range(n):
+        t = i / SR
+        w = rng.uniform(-1.0, 1.0)
+        lp += (w - lp) * 0.18
+        hp = w - hp_prev
+        hp_prev = w * 0.72 + hp_prev * 0.28
+        valve = 0.55 * math.exp(-t * 36.0) * math.sin(2.0 * math.pi * 320.0 * math.exp(-t * 12.0) * t)
+        hiss_env = min(1.0, t / 0.04) * math.exp(-max(0.0, t - 0.10) * 1.9)
+        out[i] = valve + 0.72 * hiss_env * (lp * 0.65 + hp * 0.35)
+    return out
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     sfx_dir = root / "oppressor_mk2_sfx"
     write_pcm16_wav(sfx_dir / "cm_flare.wav", synth_flare())
     write_pcm16_wav(sfx_dir / "cm_chaff.wav", synth_chaff())
-    print("Generated cm_flare.wav and cm_chaff.wav in", sfx_dir)
+    write_pcm16_wav(sfx_dir / "ammo_empty.wav", synth_ammo_empty())
+    write_pcm16_wav(sfx_dir / "cm_smoke.wav", synth_smoke())
+    print("Generated all 4 Oppressor Mk II SFX WAVs in", sfx_dir)
 
 
 if __name__ == "__main__":

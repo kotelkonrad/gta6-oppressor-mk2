@@ -1,15 +1,14 @@
 """Compiles all Oppressor Mk II `.zdr` models + `am_electronics.ztyp` from prepared
-Wavefront OBJ files with a **GLOSSY** GTA Online-style finish:
+Wavefront OBJ files with a **GLOSSY** (or **MATTE**) GTA Online-style finish:
 
-- 14 body paint variants (`oppressor2_shell` dark obsidian default + 13 live-swappable
-  colors: white, silver, red, darkred, blue, cyan, purple, pink, green, gold, yellow,
-  amber, teal).
+- 25 glossy + 8 matte body paint variants + 6 livery shells.
 - 4 animated attachment parts (`oppressor2_wing_l`, `oppressor2_wing_r`,
-  `oppressor2_fins_l`, `oppressor2_fins_r`) so wings fold/unfold and side fins
-  retract dynamically in flight.
+  `oppressor2_fins_l`, `oppressor2_fins_r`), each compiled across all 33 glossy
+  & matte paint variants so lower wings and upper blades can match or mix colors.
+- 4 static addon parts (homing missile pods, explosive cannon, twin MG, EMS engine).
 - Shares ONLY `DIFFUSE_TEX` from donor shader 3's 5x5 colour chart into the
   donor's body shader (`shader 0`), keeping shader 0's original **GLOSSY**
-  specular & reflection properties instead of the rough plastic specular.
+  specular & reflection properties (or matte specular for matte finishes).
 - Places the `glass` material on the donor's reflective lens glass shader
   (`shader 1`), falling back cleanly to `shader 0` if a custom donor lacks shader 1.
 """
@@ -34,6 +33,7 @@ BASE_SWATCHES = {
 }
 
 PAINT_VARIANTS = [
+    # 25 Glossy paint shells covering the entire 5x5 donor palette chart
     ('oppressor2_shell', (4, 1)),          # Obsidian Black
     ('oppressor2_shell_white', (2, 4)),    # Pure White
     ('oppressor2_shell_silver', (0, 0)),   # Light Metallic Silver
@@ -48,6 +48,37 @@ PAINT_VARIANTS = [
     ('oppressor2_shell_yellow', (0, 4)),   # Racing Yellow
     ('oppressor2_shell_amber', (1, 4)),    # Amber Orange
     ('oppressor2_shell_teal', (4, 0)),     # Teal
+    ('oppressor2_shell_nearwhite', (0, 1)),
+    ('oppressor2_shell_midgrey', (1, 1)),
+    ('oppressor2_shell_charcoal', (0, 3)),
+    ('oppressor2_shell_slate', (3, 1)),
+    ('oppressor2_shell_darkslate', (0, 2)),
+    ('oppressor2_shell_bluegrey', (1, 2)),
+    ('oppressor2_shell_darkgreen', (1, 3)),
+    ('oppressor2_shell_forestgreen', (2, 1)),
+    ('oppressor2_shell_olive', (1, 0)),
+    ('oppressor2_shell_brown', (2, 0)),
+    ('oppressor2_shell_rust', (3, 0)),
+]
+
+MATTE_VARIANTS = [
+    ('oppressor2_shell_matte_black', (4, 1)),
+    ('oppressor2_shell_matte_grey', (0, 3)),
+    ('oppressor2_shell_matte_white', (2, 4)),
+    ('oppressor2_shell_matte_red', (4, 4)),
+    ('oppressor2_shell_matte_blue', (3, 2)),
+    ('oppressor2_shell_matte_green', (1, 3)),
+    ('oppressor2_shell_matte_olive', (1, 0)),
+    ('oppressor2_shell_matte_purple', (3, 3)),
+]
+
+LIVERY_VARIANTS = [
+    ('oppressor2_shell_liv_dolla', 'dolla'),
+    ('oppressor2_shell_liv_tartan', 'tartan'),
+    ('oppressor2_shell_liv_shark', 'shark'),
+    ('oppressor2_shell_liv_splatter', 'splatter'),
+    ('oppressor2_shell_liv_camo', 'camo'),
+    ('oppressor2_shell_liv_racing', 'racing'),
 ]
 
 ANIMATED_PARTS = [
@@ -55,6 +86,13 @@ ANIMATED_PARTS = [
     ('oppressor2_wing_r', ['oppressor2_wing_r.obj', 'oppressor2_wing_r_lod1.obj']),
     ('oppressor2_fins_l', ['oppressor2_fins_l.obj', 'oppressor2_fins_l_lod1.obj']),
     ('oppressor2_fins_r', ['oppressor2_fins_r.obj', 'oppressor2_fins_r_lod1.obj']),
+]
+
+STATIC_ADDON_PARTS = [
+    ('oppressor2_pod_rockets', ['oppressor2_pod_rockets.obj']),
+    ('oppressor2_pod_cannon', ['oppressor2_pod_cannon.obj']),
+    ('oppressor2_pod_mg', ['oppressor2_pod_mg.obj']),
+    ('oppressor2_engine_a', ['oppressor2_engine_a.obj']),
 ]
 
 
@@ -76,9 +114,12 @@ def write_bytes(path, data, label):
     print(f'{path}: {label}')
 
 
-def compile_glossy_zdr(donor_bytes, body_shader, has_glass_shader, obj_paths, chassis_swatch, drawable_write, read_obj, obj_materials):
+def compile_glossy_zdr(donor_bytes, body_shader, has_glass_shader, obj_paths, chassis_swatch, drawable_write, read_obj, obj_materials, finish='glossy'):
     swatches = dict(BASE_SWATCHES)
     swatches['chassis'] = chassis_swatch
+    for c in range(PALETTE_SIDE):
+        for r in range(PALETTE_SIDE):
+            swatches[f'pal_{c}_{r}'] = (c, r)
     pal_uv = {
         k: ((c + 0.5) / PALETTE_SIDE, (r + 0.5) / PALETTE_SIDE)
         for k, (c, r) in swatches.items()
@@ -103,6 +144,8 @@ def compile_glossy_zdr(donor_bytes, body_shader, has_glass_shader, obj_paths, ch
     meshes = [build_lod_parts(p) for p in obj_paths]
     dist = [15.0, 40.0, 90.0, 9998.0]
     out = drawable_write.transplant(donor_bytes, DEFAULT_DR_FLAGS[0], DEFAULT_DR_FLAGS[1], meshes, body_shader, dist)
+    if finish == 'matte':
+        return drawable_write.share_textures(out, PALETTE_SHADER, body_shader, [drawable_write.DIFFUSE_TEX, drawable_write.SPECULAR_TEX])
     # Share ONLY DIFFUSE_TEX so the body shader keeps its original GLOSSY specular!
     return drawable_write.share_textures(out, PALETTE_SHADER, body_shader, [drawable_write.DIFFUSE_TEX])
 
@@ -189,22 +232,74 @@ def main():
     for model_name, swatch in PAINT_VARIANTS:
         zdr_bytes = compile_glossy_zdr(
             donor_bytes, body_shader, has_glass_shader, body_objs, swatch,
-            drawable_write, read_obj, obj_materials,
+            drawable_write, read_obj, obj_materials, finish='glossy',
         )
         zdr_path = os.path.join(args.out, 'addon', model_name + '.zdr')
         write_bytes(zdr_path, zdr_bytes, f'GLOSSY paint={swatch} ({len(zdr_bytes)} bytes)')
+        all_models.append(model_name)
+
+    for model_name, swatch in MATTE_VARIANTS:
+        zdr_bytes = compile_glossy_zdr(
+            donor_bytes, body_shader, has_glass_shader, body_objs, swatch,
+            drawable_write, read_obj, obj_materials, finish='matte',
+        )
+        zdr_path = os.path.join(args.out, 'addon', model_name + '.zdr')
+        write_bytes(zdr_path, zdr_bytes, f'MATTE paint={swatch} ({len(zdr_bytes)} bytes)')
+        all_models.append(model_name)
+
+    lod2_obj = os.path.join(prep_dir, 'oppressor2_shell_lod2.obj')
+    for model_name, liv_id in LIVERY_VARIANTS:
+        liv_objs = [
+            os.path.join(prep_dir, f'oppressor2_shell_liv_{liv_id}.obj'),
+            os.path.join(prep_dir, f'oppressor2_shell_liv_{liv_id}_lod1.obj'),
+            lod2_obj,
+        ]
+        liv_objs = [p for p in liv_objs if os.path.isfile(p)]
+        if not liv_objs:
+            raise SystemExit(f'missing livery OBJs for {model_name}')
+        zdr_bytes = compile_glossy_zdr(
+            donor_bytes, body_shader, has_glass_shader, liv_objs, (4, 1),
+            drawable_write, read_obj, obj_materials, finish='glossy',
+        )
+        zdr_path = os.path.join(args.out, 'addon', model_name + '.zdr')
+        write_bytes(zdr_path, zdr_bytes, f'GLOSSY livery={liv_id} ({len(zdr_bytes)} bytes)')
         all_models.append(model_name)
 
     for part_name, rel_objs in ANIMATED_PARTS:
         part_objs = [os.path.join(prep_dir, r) for r in rel_objs if os.path.isfile(os.path.join(prep_dir, r))]
         if not part_objs:
             raise SystemExit(f'missing OBJs for animated part {part_name}')
+        for shell_name, swatch in PAINT_VARIANTS:
+            suffix = shell_name.removeprefix('oppressor2_shell')
+            variant_name = part_name + suffix
+            zdr_bytes = compile_glossy_zdr(
+                donor_bytes, body_shader, has_glass_shader, part_objs, swatch,
+                drawable_write, read_obj, obj_materials, finish='glossy',
+            )
+            zdr_path = os.path.join(args.out, 'addon', variant_name + '.zdr')
+            write_bytes(zdr_path, zdr_bytes, f'GLOSSY animated part paint={swatch} ({len(zdr_bytes)} bytes)')
+            all_models.append(variant_name)
+        for shell_name, swatch in MATTE_VARIANTS:
+            suffix = shell_name.removeprefix('oppressor2_shell')
+            variant_name = part_name + suffix
+            zdr_bytes = compile_glossy_zdr(
+                donor_bytes, body_shader, has_glass_shader, part_objs, swatch,
+                drawable_write, read_obj, obj_materials, finish='matte',
+            )
+            zdr_path = os.path.join(args.out, 'addon', variant_name + '.zdr')
+            write_bytes(zdr_path, zdr_bytes, f'MATTE animated part paint={swatch} ({len(zdr_bytes)} bytes)')
+            all_models.append(variant_name)
+
+    for part_name, rel_objs in STATIC_ADDON_PARTS:
+        part_objs = [os.path.join(prep_dir, r) for r in rel_objs if os.path.isfile(os.path.join(prep_dir, r))]
+        if not part_objs:
+            raise SystemExit(f'missing OBJs for addon part {part_name}')
         zdr_bytes = compile_glossy_zdr(
             donor_bytes, body_shader, has_glass_shader, part_objs, (4, 1),
-            drawable_write, read_obj, obj_materials,
+            drawable_write, read_obj, obj_materials, finish='glossy',
         )
         zdr_path = os.path.join(args.out, 'addon', part_name + '.zdr')
-        write_bytes(zdr_path, zdr_bytes, f'GLOSSY animated part ({len(zdr_bytes)} bytes)')
+        write_bytes(zdr_path, zdr_bytes, f'GLOSSY addon part ({len(zdr_bytes)} bytes)')
         all_models.append(part_name)
 
     donor_typ = open(args.donor_typ, 'rb').read()

@@ -725,7 +725,7 @@ T.test("mounts animated wings/fins, swaps paint live, restricts Terrorbyte loado
     T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "b", true)
 
     T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", {
-        401, 402, 403, 404, 405, 406,
+        401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411,
     })
     T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
         tonumber(vise.mm3_64("pulsebike")), -- begin_attach_shell is_vehicle_model_name
@@ -734,8 +734,13 @@ T.test("mounts animated wings/fins, swaps paint live, restricts Terrorbyte loado
         tonumber(vise.mm3_64("oppressor2_wing_r")),
         tonumber(vise.mm3_64("oppressor2_fins_l")),
         tonumber(vise.mm3_64("oppressor2_fins_r")),
+        tonumber(vise.mm3_64("oppressor2_pod_rockets")),
         tonumber(vise.mm3_64("pulsebike")), -- cycle_paint begin_attach_shell check
         tonumber(vise.mm3_64("oppressor2_shell_white")),
+        tonumber(vise.mm3_64("oppressor2_wing_l_white")),
+        tonumber(vise.mm3_64("oppressor2_wing_r_white")),
+        tonumber(vise.mm3_64("oppressor2_fins_l_white")),
+        tonumber(vise.mm3_64("oppressor2_fins_r_white")),
     })
 
     T.press("F6")
@@ -810,15 +815,14 @@ T.test("mounts animated wings/fins, swaps paint live, restricts Terrorbyte loado
     T.equal(last_loadout, "STANDARD_MG")
 
     -- Revert loadout to ALL and paint to black, then restore cleanly
-    for _ = 1, 13 do
-        vise.events.emit("oppressor_mk2:cycle_paint")
-        T.wait(20)
-    end
+    vise.events.emit("oppressor_mk2:set_paint", "black")
+    T.wait(40)
     vise.events.emit("oppressor_mk2:cycle_loadout")
+    T.wait(40)
     vise.events.emit("vise.mods.restore_all")
     T.wait(80)
     local del_calls = T.calls("OBJECT::DELETE_OBJECT", "buf")
-    T.truthy(#del_calls >= 5, "expected body + 4 wing/fin objects deleted on restore")
+    T.truthy(#del_calls >= 5, "expected body + animated/addon objects deleted on restore")
 end)
 
 T.test("RT drives straight without donor steering contamination or heading jitter drift", function()
@@ -1072,6 +1076,14 @@ T.test("parked Oppressor anchors XY, freezes on ground, unfreezes on remount, an
     T.equal(unfrz_calls[#unfrz_calls][1], BIKE_PARK_CM)
     T.equal(unfrz_calls[#unfrz_calls][2], false, "expected bike to unfreeze immediately when player approaches/enters")
 
+    -- Remount to reset CM back from CHAFF -> SMOKE -> NONE -> FLARES cleanly before restore_all
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_PARK_CM)
+    T.wait(40)
+    for _ = 1, 3 do
+        T.pad_hold("LB"); T.wait(40); T.pad_press("RB"); T.wait(40)
+        T.pad_axis("RX", -1.0); T.pad_axis("RY", 0.0); T.wait(40); T.pad_release("LB"); T.pad_axis("RX", 0.0)
+        T.wait(40)
+    end
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)
@@ -1085,7 +1097,7 @@ T.test("without RT/W gas bike hugs ground with retracted wings; gas and climb li
     T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_GATED)
     T.fake("VISE::_CREATE_OBJECT", "i32", 1)
 
-    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 401, 402, 403, 404, 405 })
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 401, 402, 403, 404, 405, 406 })
     T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
         tonumber(vise.mm3_64("pulsebike")), -- begin_attach_shell is_vehicle_model_name
         tonumber(vise.mm3_64("oppressor2_shell")),
@@ -1093,6 +1105,7 @@ T.test("without RT/W gas bike hugs ground with retracted wings; gas and climb li
         tonumber(vise.mm3_64("oppressor2_wing_r")),
         tonumber(vise.mm3_64("oppressor2_fins_l")),
         tonumber(vise.mm3_64("oppressor2_fins_r")),
+        tonumber(vise.mm3_64("oppressor2_pod_rockets")),
     })
 
     T.press("F6")
@@ -1272,7 +1285,7 @@ T.test("stick-back without gas gently reverses and flares upper winglets; handbr
     T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_REV)
     T.fake("VISE::_CREATE_OBJECT", "i32", 1)
 
-    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 501, 502, 503, 504, 505 })
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 501, 502, 503, 504, 505, 506 })
     T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
         tonumber(vise.mm3_64("pulsebike")),
         tonumber(vise.mm3_64("oppressor2_shell")),
@@ -1280,6 +1293,7 @@ T.test("stick-back without gas gently reverses and flares upper winglets; handbr
         tonumber(vise.mm3_64("oppressor2_wing_r")),
         tonumber(vise.mm3_64("oppressor2_fins_l")),
         tonumber(vise.mm3_64("oppressor2_fins_r")),
+        tonumber(vise.mm3_64("oppressor2_pod_rockets")),
     })
 
     T.press("F6")
@@ -1364,6 +1378,170 @@ T.test("explosive cannon hits SHAPETEST target at raycast point and half-throttl
     T.pad_press("LS")
     T.wait(60)
     T.equal(#T.calls("GRAPHICS::_PLAY_ANIMPOSTFX_STACKHASH", "u32"), 2, "easing RT below 55% must recharge boost for a second pulse")
+
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+end)
+
+T.test("Terrorbyte Workshop: Dolla Dolla livery, wing colors, EMS supercharger, Lazer PTFX afterburner, and headlights", function()
+    local BIKE_WS = 766
+    -- Wait for boost capacitor recharge from prior test before T.reset() clears native call logs
+    T.wait(3600)
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_WS)
+    T.fake("STREAMING::IS_MODEL_VALID", "b", true)
+    T.fake("STREAMING::HAS_MODEL_LOADED", "b", true)
+    T.fake("STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "b", true)
+    T.fake_seq("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "i32", { 11, 12, 13, 14 })
+    T.fake("GRAPHICS::DOES_PARTICLE_FX_LOOPED_EXIST", "b", true)
+    T.fake("VISE::_CREATE_OBJECT", "i32", 1)
+    T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "b", true)
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", {
+        601, 602, 603, 604, 605, 606, 607, 608, 609, 610, 611, 612,
+    })
+    T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
+        tonumber(vise.mm3_64("pulsebike")),
+        tonumber(vise.mm3_64("oppressor2_shell")),
+        tonumber(vise.mm3_64("oppressor2_wing_l")),
+        tonumber(vise.mm3_64("oppressor2_wing_r")),
+        tonumber(vise.mm3_64("oppressor2_fins_l")),
+        tonumber(vise.mm3_64("oppressor2_fins_r")),
+        tonumber(vise.mm3_64("oppressor2_pod_rockets")),
+        tonumber(vise.mm3_64("pulsebike")),
+        tonumber(vise.mm3_64("oppressor2_shell_liv_dolla")),
+        tonumber(vise.mm3_64("oppressor2_engine_a")),
+        tonumber(vise.mm3_64("oppressor2_wing_l")),
+        tonumber(vise.mm3_64("oppressor2_wing_r")),
+        tonumber(vise.mm3_64("oppressor2_fins_l")),
+        tonumber(vise.mm3_64("oppressor2_fins_r")),
+    })
+
+    T.press("F6")
+    T.wait(900)
+    T.logged("attached 3D shell oppressor2_shell")
+
+    -- At 0 km/h idle hover without throttle/boost, no Lazer flame PTFX sticks out
+    local ptfx_idle = T.calls("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "u32,h,v3,v3,f32,b,b,b,b,i32")
+    T.equal(#ptfx_idle, 0, "idle hover at 0 km/h must not emit afterburner PTFX")
+
+    T.clear_events()
+    vise.events.emit("oppressor_mk2:cycle_livery")
+    T.wait(200)
+    T.logged("attached 3D shell oppressor2_shell_liv_dolla")
+
+    T.clear_events()
+    vise.events.emit("oppressor_mk2:cycle_wing_color")
+    T.wait(200)
+    local wing_action = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "wing_color_change" and ev.payload.detail == "black" then
+            wing_action = true
+            break
+        end
+    end
+    T.truthy(wing_action, "expected wing_color_change event")
+
+    T.clear_events()
+    vise.events.emit("oppressor_mk2:cycle_engine")
+    T.wait(200)
+    local eng_action = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "engine_change" and ev.payload.detail == "1" then
+            eng_action = true
+            break
+        end
+    end
+    T.truthy(eng_action, "expected EMS upgrade event engine_change=1")
+
+    -- Boost must start Lazer afterburner + nitrous PTFX on rear exhaust nozzles (pointed along -Y via rz=0)
+    T.press("E")
+    T.wait(80)
+    local boost_pfx = T.calls("GRAPHICS::_PLAY_ANIMPOSTFX_STACKHASH", "u32")
+    T.equal(#boost_pfx, 1, "expected E to trigger boost in Terrorbyte Workshop test")
+    local ptfx_started = T.calls("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "u32,h,v3,v3,f32,b,b,b,b,i32")
+    local saw_main_ab, saw_boost_ab, saw_nitrous = false, false, false
+    for _, pc in ipairs(ptfx_started) do
+        if pc[1] == 0xF9CAF3EA and pc[3].z < 0.0 and math.abs(pc[4].z) < 0.05 then
+            saw_main_ab = true
+        elseif pc[1] == 0xF9CAF3EA and pc[3].z > 0.15 and math.abs(pc[4].z) < 0.05 then
+            saw_boost_ab = true
+        elseif pc[1] == 0xFBD74AF1 and pc[3].z > 0.15 and math.abs(pc[4].z) < 0.05 then
+            saw_nitrous = true
+        end
+    end
+    T.truthy(saw_main_ab and saw_boost_ab and saw_nitrous, "expected Lazer afterburner & nitrous PTFX on rear nozzles")
+    T.truthy(#T.calls("GRAPHICS::SET_PARTICLE_FX_LOOPED_COLOUR", "i32,f32,f32,f32,b") >= 2, "expected PTFX color updates")
+    T.truthy(#T.calls("GRAPHICS::SET_PARTICLE_FX_LOOPED_EVOLUTION", "i32,u32,f32,b") >= 2, "expected PTFX throttle evolution updates")
+
+    vise.events.emit("oppressor_mk2:cycle_headlight")
+    T.wait(60)
+    local lights = T.calls("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32")
+    T.truthy(#lights >= 2, "expected colored headlight beams")
+
+    for _ = 1, 6 do vise.events.emit("oppressor_mk2:cycle_livery"); T.wait(10) end
+    for _ = 1, 75 do vise.events.emit("oppressor_mk2:cycle_wing_color"); T.wait(1) end
+    for _ = 1, 4 do vise.events.emit("oppressor_mk2:cycle_engine"); T.wait(10) end
+    for _ = 1, 13 do vise.events.emit("oppressor_mk2:cycle_headlight"); T.wait(10) end
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+    T.truthy(#T.calls("GRAPHICS::STOP_PARTICLE_FX_LOOPED", "i32,b") >= 2, "restore must stop active looped PTFX handles")
+end)
+
+T.test("hover downwash dust/water spray and smoke countermeasure screen", function()
+    local BIKE_FX = 767
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_FX)
+    T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 0.0, 0.0, 11.1)
+    T.fake("STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "b", true)
+    T.fake_seq("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "i32", { 21, 22, 23 })
+    T.fake("GRAPHICS::DOES_PARTICLE_FX_LOOPED_EXIST", "b", true)
+    T.press("F6")
+    T.wait(180)
+
+    local land_exp = T.calls("FIRE::ADD_EXPLOSION", "v3,i32,f32,b,b,f32")
+    T.equal(#land_exp, 0, "silent native PTFX downwash must not emit noisy FIRE::ADD_EXPLOSION calls")
+
+    local ptfx_land = T.calls("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "u32,h,v3,v3,f32,b,b,b,b,i32")
+    local saw_dust = false
+    for _, pc in ipairs(ptfx_land) do
+        if pc[1] == 0xD296C62A and pc[3].z < 0.0 then
+            saw_dust = true
+            break
+        end
+    end
+    T.truthy(saw_dust, "expected silent native ground dust downwash PTFX (veh_grd_disturb_dust_plane_jet)")
+
+    T.fake("WATER::GET_WATER_HEIGHT", "b", true)
+    T.fake_out_buf("WATER::GET_WATER_HEIGHT", 3, "f32", 10.2)
+    T.wait(160)
+    local water_exp = T.calls("FIRE::ADD_EXPLOSION", "v3,i32,f32,b,b,f32")
+    T.equal(#water_exp, 0, "silent water downwash must not emit FIRE::ADD_EXPLOSION calls")
+    local ptfx_water = T.calls("GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY", "u32,h,v3,v3,f32,b,b,b,b,i32")
+    local saw_spray = false
+    for _, pc in ipairs(ptfx_water) do
+        if pc[1] == 0x29CD0159 and pc[3].z < 0.0 then
+            saw_spray = true
+            break
+        end
+    end
+    T.truthy(saw_spray, "expected silent native water spray downwash PTFX (veh_grd_disturb_water_plane_jet)")
+
+    T.pad_hold("LB"); T.wait(40); T.pad_press("RB"); T.wait(40)
+    T.pad_axis("RX", -1.0); T.pad_axis("RY", 0.0); T.wait(40); T.pad_release("LB"); T.pad_axis("RX", 0.0)
+    T.wait(40)
+    T.pad_hold("LB"); T.wait(40); T.pad_press("RB"); T.wait(40)
+    T.pad_axis("RX", -1.0); T.pad_axis("RY", 0.0); T.wait(40); T.pad_release("LB"); T.pad_axis("RX", 0.0)
+    T.wait(40)
+
+    T.press("G")
+    T.wait(260)
+    T.logged("deployed SMOKE")
+
+    T.pad_hold("LB"); T.wait(40); T.pad_press("RB"); T.wait(40)
+    T.pad_axis("RX", -1.0); T.pad_axis("RY", 0.0); T.wait(40); T.pad_release("LB"); T.pad_axis("RX", 0.0)
+    T.wait(40)
+    T.pad_hold("LB"); T.wait(40); T.pad_press("RB"); T.wait(40)
+    T.pad_axis("RX", -1.0); T.pad_axis("RY", 0.0); T.wait(40); T.pad_release("LB"); T.pad_axis("RX", 0.0)
 
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)

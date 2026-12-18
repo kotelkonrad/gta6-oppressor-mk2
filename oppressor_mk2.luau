@@ -42,8 +42,26 @@ local PART_MODELS: { [string]: string } = {
     wing_r = "oppressor2_wing_r",
     fins_l = "oppressor2_fins_l",
     fins_r = "oppressor2_fins_r",
+    weapon_pod = "oppressor2_pod_rockets",
+    engine_mod = "oppressor2_engine_a",
 }
-local PART_ORDER: { string } = { "wing_l", "wing_r", "fins_l", "fins_r" }
+local PART_ORDER: { string } = {
+    "wing_l",
+    "wing_r",
+    "fins_l",
+    "fins_r",
+    "weapon_pod",
+    "engine_mod",
+}
+local PTFX_CONST = {
+    ASSET_VEH_CORE = 0x8D7EEA35,   -- joaat("veh_core"), verified persistent in GTA VI 1.0.2.1 ptfxassetinfo
+    ASSET_CORE = 0xC27BFEA1,       -- joaat("core"), verified in GTA VI 1.0.2.1 fxlists
+    FX_AFTERBURNER = 0xF9CAF3EA,   -- joaat("veh_plane_afterburner"), P-996 Lazer jet afterburner
+    FX_NITROUS = 0xFBD74AF1,       -- joaat("veh_exhaust_nitrous"), boost nitrous flare
+    FX_DOWNWASH_DUST = 0xD296C62A, -- joaat("veh_grd_disturb_dust_plane_jet"), silent hover dust PTFX
+    FX_DOWNWASH_WATER = 0x29CD0159,-- joaat("veh_grd_disturb_water_plane_jet"), silent hover water PTFX
+    EVO_THROTTLE = 0xEA0151DC,     -- joaat("throttle"), verified evolution on veh_plane_afterburner
+}
 local SHELL_ATTACH_SIG = "h,h,i32,v3,v3,b,b,b,b,i32->"
 local ROT_ORDER_ZYX = 2
 local WEAPON_MINIGUN_HASH = 0x42BF8A85
@@ -51,7 +69,6 @@ local EXP_TAG_SMOKEGRENADE = 13
 local EXP_TAG_VEHICLE_BULLET = 19
 local EXP_TAG_FLARE = 37
 local EXP_TAG_ROCKET = 38
-local EXP_TAG_EXTINGUISHER_POWDER = 47
 local POSTFX_BOOST_PUSH = 0x15B714F1 -- joaat("CamPushInNeutral"), binary-verified 1.0.2.1 AnimPostFX
 local ZERO_U64 = "0x0000000000000000"
 local CTRL_STEERING_KEY = 0x74D5E091
@@ -109,6 +126,8 @@ local SFX_HOVER_LOOP = "oppressor_mk2_sfx/hover_loop.wav"
 local SFX_JET_THRUST = "oppressor_mk2_sfx/jet_thrust.wav"
 local SFX_CM_FLARE = "oppressor_mk2_sfx/cm_flare.wav"
 local SFX_CM_CHAFF = "oppressor_mk2_sfx/cm_chaff.wav"
+local SFX_CM_SMOKE = "oppressor_mk2_sfx/cm_smoke.wav"
+local SFX_AMMO_EMPTY = "oppressor_mk2_sfx/ammo_empty.wav"
 
 local function save_speeds(cfg: Sim.OppressorConfig)
     vise.storage.set("max_road_mps", cfg.max_road_mps)
@@ -131,6 +150,13 @@ local function load_config(): Sim.OppressorConfig
         fallback_model = vise.storage.get("fallback_model"),
         use_custom_shell = vise.storage.get("use_custom_shell"),
         paint_color = vise.storage.get("paint_color"),
+        wing_color = vise.storage.get("wing_color"),
+        livery = vise.storage.get("livery"),
+        armor_level = vise.storage.get("armor_level"),
+        engine_upgrade = vise.storage.get("engine_upgrade"),
+        smoke_color = vise.storage.get("smoke_color"),
+        headlight_color = vise.storage.get("headlight_color"),
+        wing_tuck_speed = vise.storage.get("wing_tuck_speed"),
         animated_wings = vise.storage.get("animated_wings"),
         invert_pitch = vise.storage.get("invert_pitch"),
         thruster_lights = vise.storage.get("thruster_lights"),
@@ -164,6 +190,13 @@ local function save_config(cfg: Sim.OppressorConfig)
     vise.storage.set("fallback_model", cfg.fallback_model)
     vise.storage.set("use_custom_shell", cfg.use_custom_shell)
     vise.storage.set("paint_color", cfg.paint_color)
+    vise.storage.set("wing_color", cfg.wing_color)
+    vise.storage.set("livery", cfg.livery)
+    vise.storage.set("armor_level", cfg.armor_level)
+    vise.storage.set("engine_upgrade", cfg.engine_upgrade)
+    vise.storage.set("smoke_color", cfg.smoke_color)
+    vise.storage.set("headlight_color", cfg.headlight_color)
+    vise.storage.set("wing_tuck_speed", cfg.wing_tuck_speed)
     vise.storage.set("animated_wings", cfg.animated_wings)
     vise.storage.set("invert_pitch", cfg.invert_pitch)
     vise.storage.set("thruster_lights", cfg.thruster_lights)
@@ -185,6 +218,8 @@ type AttachedParts = {
     wing_r: string?,
     fins_l: string?,
     fins_r: string?,
+    weapon_pod: string?,
+    engine_mod: string?,
 }
 
 type HotSnapshot = {
@@ -193,6 +228,12 @@ type HotSnapshot = {
     attached_shells: { [string]: string }?,
     attached_shell_models: { [string]: string }?,
     attached_parts: { [string]: AttachedParts }?,
+    ptfx_jet: { [string]: number }?,
+    ptfx_boost: { [string]: number }?,
+    ptfx_nitrous: { [string]: number }?,
+    ptfx_host: { [string]: string }?,
+    ptfx_downwash: { [string]: number }?,
+    ptfx_downwash_kind: { [string]: string }?,
     flight_active: boolean?,
     boost_charge: number?,
     weapon_mode: Sim.WeaponMode?,
@@ -210,6 +251,15 @@ local converted_bikes: { [string]: boolean } = {}
 local attached_shells: { [string]: string } = {}
 local attached_shell_models: { [string]: string } = {}
 local attached_parts: { [string]: AttachedParts } = {}
+local attached_part_models: { [string]: { [string]: string } } = {}
+local ptfx_handles = {
+    jet = {} :: { [string]: number },
+    boost = {} :: { [string]: number },
+    nitrous = {} :: { [string]: number },
+    host = {} :: { [string]: string },
+    downwash = {} :: { [string]: number },
+    downwash_kind = {} :: { [string]: string },
+}
 local last_part_poses: { [string]: Sim.WingPose } = {}
 
 type ParkedAnchor = {
@@ -259,6 +309,36 @@ if type(hot) == "table" then
             end
         end
     end
+    if type(hot.ptfx_jet) == "table" then
+        for k, v in pairs(hot.ptfx_jet) do
+            if type(k) == "string" and type(v) == "number" then ptfx_handles.jet[k] = v end
+        end
+    end
+    if type(hot.ptfx_boost) == "table" then
+        for k, v in pairs(hot.ptfx_boost) do
+            if type(k) == "string" and type(v) == "number" then ptfx_handles.boost[k] = v end
+        end
+    end
+    if type(hot.ptfx_nitrous) == "table" then
+        for k, v in pairs(hot.ptfx_nitrous) do
+            if type(k) == "string" and type(v) == "number" then ptfx_handles.nitrous[k] = v end
+        end
+    end
+    if type(hot.ptfx_host) == "table" then
+        for k, v in pairs(hot.ptfx_host) do
+            if type(k) == "string" and type(v) == "string" then ptfx_handles.host[k] = v end
+        end
+    end
+    if type(hot.ptfx_downwash) == "table" then
+        for k, v in pairs(hot.ptfx_downwash) do
+            if type(k) == "string" and type(v) == "number" then ptfx_handles.downwash[k] = v end
+        end
+    end
+    if type(hot.ptfx_downwash_kind) == "table" then
+        for k, v in pairs(hot.ptfx_downwash_kind) do
+            if type(k) == "string" and type(v) == "string" then ptfx_handles.downwash_kind[k] = v end
+        end
+    end
     if type(hot.flight_active) == "boolean" then
         state.flight_active = hot.flight_active
     end
@@ -296,6 +376,12 @@ vise.hot.keep(function(): HotSnapshot
         attached_shells = attached_shells,
         attached_shell_models = attached_shell_models,
         attached_parts = attached_parts,
+        ptfx_jet = ptfx_handles.jet,
+        ptfx_boost = ptfx_handles.boost,
+        ptfx_nitrous = ptfx_handles.nitrous,
+        ptfx_host = ptfx_handles.host,
+        ptfx_downwash = ptfx_handles.downwash,
+        ptfx_downwash_kind = ptfx_handles.downwash_kind,
         flight_active = state.flight_active,
         boost_charge = state.boost_charge,
         weapon_mode = state.weapon_mode,
@@ -351,6 +437,14 @@ local pending_flight_toggle = false
 local pending_aim_toggle = false
 local pending_cycle_loadout = false
 local pending_cycle_paint_delta = 0
+local pending_cycle_paint_cat_delta = 0
+local pending_cycle_wing_color_delta = 0
+local pending_cycle_livery_delta = 0
+local pending_cycle_armor_delta = 0
+local pending_cycle_engine_delta = 0
+local pending_cycle_headlight_delta = 0
+local pending_cycle_smoke_delta = 0
+local pending_set_paint_id: string? = nil
 local pending_swap_paint = false
 local pending_fire = false
 local pending_cm = false
@@ -369,6 +463,9 @@ local shell_logged_unavailable = false
 local hover_snd_id: number? = nil
 local jet_snd_id: number? = nil
 local rider_stunt_protected = false
+local empty_sfx_cooldown_s = 0.0
+local smoke_fx_accum_s = 0.0
+local armor_heal_accum_s = 0.0
 
 -- Weapon & Items Wheel runtime state (tick thread only)
 local wheel_open = false
@@ -532,23 +629,310 @@ local function step_engine_audio(bx: number, by: number, bz: number, throttle: n
     end
 end
 
-local function step_thruster_lights(veh: string, step_dt: number, throttle: number, boost_active: boolean)
-    if not cfg.thruster_lights then
-        state.jet_heat = 0.0
+local function play_empty_sfx()
+    if empty_sfx_cooldown_s <= 0.0 then
+        empty_sfx_cooldown_s = 0.35
+        play_sfx(SFX_AMMO_EMPTY)
+    end
+end
+
+local function entity_exists(ent: string?): boolean
+    if ent == nil or not vise.native.handle_valid(ent) then
+        return false
+    end
+    local ok, exists = pcall(vise.native.call, "ENTITY::DOES_ENTITY_EXIST", "h->b", ent)
+    return ok and exists == true
+end
+
+local Ptfx = {}
+
+function Ptfx.stop_handle(handle: number?)
+    if handle == nil or handle <= 0 then
         return
     end
+    pcall(vise.native.call, "GRAPHICS::STOP_PARTICLE_FX_LOOPED", "i32,b->", handle, false)
+    pcall(vise.native.call, "GRAPHICS::REMOVE_PARTICLE_FX", "i32,b->", handle, false)
+end
+
+function Ptfx.stop_vehicle(veh: string)
+    Ptfx.stop_handle(ptfx_handles.jet[veh])
+    Ptfx.stop_handle(ptfx_handles.boost[veh])
+    Ptfx.stop_handle(ptfx_handles.nitrous[veh])
+    Ptfx.stop_handle(ptfx_handles.downwash[veh])
+    ptfx_handles.jet[veh] = nil
+    ptfx_handles.boost[veh] = nil
+    ptfx_handles.nitrous[veh] = nil
+    ptfx_handles.host[veh] = nil
+    ptfx_handles.downwash[veh] = nil
+    ptfx_handles.downwash_kind[veh] = nil
+end
+
+function Ptfx.stop_all()
+    for veh, h in pairs(ptfx_handles.jet) do
+        Ptfx.stop_handle(h)
+        ptfx_handles.jet[veh] = nil
+    end
+    for veh, h in pairs(ptfx_handles.boost) do
+        Ptfx.stop_handle(h)
+        ptfx_handles.boost[veh] = nil
+    end
+    for veh, h in pairs(ptfx_handles.nitrous) do
+        Ptfx.stop_handle(h)
+        ptfx_handles.nitrous[veh] = nil
+    end
+    for veh, h in pairs(ptfx_handles.downwash) do
+        Ptfx.stop_handle(h)
+        ptfx_handles.downwash[veh] = nil
+    end
+    ptfx_handles.host = {}
+    ptfx_handles.downwash_kind = {}
+end
+
+function Ptfx.ensure_asset(asset_hash: number): number?
+    local ok_l, loaded = pcall(vise.native.call, "STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "u32->b", asset_hash)
+    if ok_l and loaded == true then
+        return asset_hash
+    end
+    pcall(vise.native.call, "STREAMING::REQUEST_NAMED_PTFX_ASSET", "u32->", asset_hash)
+    local ok_l2, loaded2 = pcall(vise.native.call, "STREAMING::HAS_NAMED_PTFX_ASSET_LOADED", "u32->b", asset_hash)
+    if ok_l2 and loaded2 == true then
+        return asset_hash
+    end
+    return nil
+end
+
+function Ptfx.start_looped(
+    fx_hash: number,
+    ent: string,
+    ox: number,
+    oy: number,
+    oz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    scale: number
+): number?
+    local asset = Ptfx.ensure_asset(PTFX_CONST.ASSET_VEH_CORE)
+    if asset == nil then
+        asset = Ptfx.ensure_asset(PTFX_CONST.ASSET_CORE)
+    end
+    if asset == nil then
+        return nil
+    end
+    pcall(vise.native.call, "GRAPHICS::USE_PARTICLE_FX_ASSET", "u32->", asset)
+    local ok, handle = pcall(
+        vise.native.call,
+        "GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY",
+        "u32,h,v3,v3,f32,b,b,b,b,i32->i32",
+        fx_hash,
+        ent,
+        ox,
+        oy,
+        oz,
+        rx,
+        ry,
+        rz,
+        scale,
+        false,
+        false,
+        false,
+        false,
+        0
+    )
+    if ok and type(handle) == "number" and handle > 0 then
+        return handle
+    end
+    if asset ~= PTFX_CONST.ASSET_CORE then
+        local fallback = Ptfx.ensure_asset(PTFX_CONST.ASSET_CORE)
+        if fallback ~= nil then
+            pcall(vise.native.call, "GRAPHICS::USE_PARTICLE_FX_ASSET", "u32->", fallback)
+            local ok2, h2 = pcall(
+                vise.native.call,
+                "GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY",
+                "u32,h,v3,v3,f32,b,b,b,b,i32->i32",
+                fx_hash,
+                ent,
+                ox,
+                oy,
+                oz,
+                rx,
+                ry,
+                rz,
+                scale,
+                false,
+                false,
+                false,
+                false,
+                0
+            )
+            if ok2 and type(h2) == "number" and h2 > 0 then
+                return h2
+            end
+        end
+    end
+    return nil
+end
+
+function Ptfx.is_alive(handle: number?): boolean
+    if handle == nil or handle <= 0 then
+        return false
+    end
+    local ok_ex, exists = pcall(vise.native.call, "GRAPHICS::DOES_PARTICLE_FX_LOOPED_EXIST", "i32->b", handle)
+    return ok_ex and exists == true
+end
+
+function Ptfx.step_downwash(veh: string, agl: number?, is_water: boolean)
+    if agl == nil or agl > cfg.hover_height_m + 0.55 then
+        if ptfx_handles.downwash[veh] ~= nil then
+            Ptfx.stop_handle(ptfx_handles.downwash[veh])
+            ptfx_handles.downwash[veh] = nil
+            ptfx_handles.downwash_kind[veh] = nil
+        end
+        return
+    end
+    local want_kind = if is_water then "water" else "dust"
+    local fx_hash = if is_water then PTFX_CONST.FX_DOWNWASH_WATER else PTFX_CONST.FX_DOWNWASH_DUST
+    local dz = -Sim.clamp(agl, 0.2, 2.2) + 0.06
+    if ptfx_handles.downwash_kind[veh] ~= want_kind or not Ptfx.is_alive(ptfx_handles.downwash[veh]) then
+        Ptfx.stop_handle(ptfx_handles.downwash[veh])
+        local dh = Ptfx.start_looped(fx_hash, veh, 0.0, 0.0, dz, 0.0, 0.0, 0.0, 0.42)
+        ptfx_handles.downwash[veh] = dh
+        ptfx_handles.downwash_kind[veh] = if dh ~= nil then want_kind else nil
+    else
+        local dh = ptfx_handles.downwash[veh]
+        if dh ~= nil and dh > 0 then
+            pcall(vise.native.call, "GRAPHICS::SET_PARTICLE_FX_LOOPED_OFFSETS", "i32,v3,v3->", dh, 0.0, 0.0, dz, 0.0, 0.0, 0.0)
+            pcall(vise.native.call, "GRAPHICS::SET_PARTICLE_FX_LOOPED_SCALE", "i32,f32->", dh, 0.42)
+        end
+    end
+end
+
+local function step_thruster_lights(veh: string, step_dt: number, throttle: number, boost_active: boolean, horiz_speed_mps: number)
+    local nozzle = attached_shells[veh] or veh
+
+    if cfg.headlight_color ~= "stock" then
+        local hl = Sim.headlight_def(cfg.headlight_color)
+        local ok_lens, lx, ly, lz = pcall(
+            vise.native.call, "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3",
+            nozzle, 0.0, 1.05, 0.36
+        )
+        if ok_lens then
+            pcall(vise.native.call, "GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", lx, ly, lz, hl.r, hl.g, hl.b, 3.5, 35.0)
+        end
+        local ok_beam, bx, by, bz = pcall(
+            vise.native.call, "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3",
+            nozzle, 0.0, 7.5, -0.35
+        )
+        if ok_beam then
+            pcall(vise.native.call, "GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", bx, by, bz, hl.r, hl.g, hl.b, 18.0, 55.0)
+        end
+    end
+
+    if not cfg.thruster_lights then
+        state.jet_heat = 0.0
+        Ptfx.stop_vehicle(veh)
+        return
+    end
+    if ptfx_handles.host[veh] ~= nil and ptfx_handles.host[veh] ~= nozzle then
+        Ptfx.stop_vehicle(veh)
+    end
+
+    local active_thrust = boost_active or math.abs(throttle) > 0.08 or horiz_speed_mps > 2.5
     local target_heat = 0.0
     if boost_active then
         target_heat = 1.0
-    elseif state.flight_active or math.abs(throttle) > 0.08 or ui_speed_mps > 3.0 then
-        local drive = math.max(math.max(0.0, throttle), ui_speed_mps / 32.0)
-        target_heat = Sim.clamp(math.max(drive, if math.abs(throttle) > 0.08 then 0.55 else 0.28), 0.0, 1.0)
+    elseif active_thrust then
+        local drive = math.max(math.max(0.0, throttle), horiz_speed_mps / 32.0)
+        target_heat = Sim.clamp(math.max(drive, if math.abs(throttle) > 0.08 then 0.45 else 0.25), 0.0, 1.0)
     end
-    local rate = if target_heat > state.jet_heat then 3.2 else 1.8
+    local rate = if target_heat > state.jet_heat then 3.2 else 2.4
     state.jet_heat = Sim.lerp(state.jet_heat, target_heat, Sim.clamp(rate * step_dt, 0.0, 1.0))
 
+    -- Lower Lazer-style jet afterburner: off at 0 km/h idle, shoots straight back (-Y) with throttle & speed
+    local want_jet = active_thrust or state.jet_heat > 0.08
+    if want_jet then
+        if not Ptfx.is_alive(ptfx_handles.jet[veh]) then
+            Ptfx.stop_handle(ptfx_handles.jet[veh])
+            local h = Ptfx.start_looped(
+                PTFX_CONST.FX_AFTERBURNER,
+                nozzle,
+                0.0, -1.18, -0.07,
+                0.0, 0.0, 0.0,
+                0.30
+            )
+            ptfx_handles.jet[veh] = h
+            if h ~= nil then
+                ptfx_handles.host[veh] = nozzle
+            end
+        end
+        local jh = ptfx_handles.jet[veh]
+        if jh ~= nil and jh > 0 then
+            local jet_scale = if boost_active then 0.48 else Sim.lerp(0.22, 0.44, state.jet_heat)
+            local cr = Sim.lerp(0.95, 0.72, state.jet_heat)
+            local cg = Sim.lerp(0.32, 0.12, state.jet_heat)
+            local cb = Sim.lerp(0.85, 1.00, state.jet_heat)
+            pcall(vise.native.call, "GRAPHICS::SET_PARTICLE_FX_LOOPED_SCALE", "i32,f32->", jh, jet_scale)
+            pcall(vise.native.call, "GRAPHICS::SET_PARTICLE_FX_LOOPED_EVOLUTION", "i32,u32,f32,b->", jh, PTFX_CONST.EVO_THROTTLE, state.jet_heat, false)
+            pcall(vise.native.call, "GRAPHICS::SET_PARTICLE_FX_LOOPED_COLOUR", "i32,f32,f32,f32,b->", jh, cr, cg, cb, false)
+        end
+    else
+        Ptfx.stop_handle(ptfx_handles.jet[veh])
+        ptfx_handles.jet[veh] = nil
+    end
+
+    -- Upper boost afterburner + nitrous flare: ignite ONLY while boost is active
+    if boost_active then
+        if not Ptfx.is_alive(ptfx_handles.boost[veh]) then
+            Ptfx.stop_handle(ptfx_handles.boost[veh])
+            local bh = Ptfx.start_looped(
+                PTFX_CONST.FX_AFTERBURNER,
+                nozzle,
+                0.0, -0.89, 0.242,
+                0.0, 0.0, 0.0,
+                0.34
+            )
+            ptfx_handles.boost[veh] = bh
+            if bh ~= nil then
+                ptfx_handles.host[veh] = nozzle
+            end
+        end
+        local bh = ptfx_handles.boost[veh]
+        if bh ~= nil and bh > 0 then
+            pcall(vise.native.call, "GRAPHICS::SET_PARTICLE_FX_LOOPED_SCALE", "i32,f32->", bh, 0.34)
+            pcall(vise.native.call, "GRAPHICS::SET_PARTICLE_FX_LOOPED_EVOLUTION", "i32,u32,f32,b->", bh, PTFX_CONST.EVO_THROTTLE, 1.0, false)
+            pcall(vise.native.call, "GRAPHICS::SET_PARTICLE_FX_LOOPED_COLOUR", "i32,f32,f32,f32,b->", bh, 1.0, 0.48, 0.06, false)
+        end
+
+        if not Ptfx.is_alive(ptfx_handles.nitrous[veh]) then
+            Ptfx.stop_handle(ptfx_handles.nitrous[veh])
+            local nh = Ptfx.start_looped(
+                PTFX_CONST.FX_NITROUS,
+                nozzle,
+                0.0, -0.89, 0.242,
+                0.0, 0.0, 0.0,
+                0.45
+            )
+            ptfx_handles.nitrous[veh] = nh
+            if nh ~= nil then
+                ptfx_handles.host[veh] = nozzle
+            end
+        end
+        local nh = ptfx_handles.nitrous[veh]
+        if nh ~= nil and nh > 0 then
+            pcall(vise.native.call, "GRAPHICS::SET_PARTICLE_FX_LOOPED_COLOUR", "i32,f32,f32,f32,b->", nh, 1.0, 0.55, 0.12, false)
+        end
+    else
+        Ptfx.stop_handle(ptfx_handles.boost[veh])
+        Ptfx.stop_handle(ptfx_handles.nitrous[veh])
+        ptfx_handles.boost[veh] = nil
+        ptfx_handles.nitrous[veh] = nil
+    end
+
+    if ptfx_handles.jet[veh] == nil and ptfx_handles.boost[veh] == nil and ptfx_handles.nitrous[veh] == nil then
+        ptfx_handles.host[veh] = nil
+    end
+
     -- One centreline light follows the visible shell, including its calibrated offset.
-    local nozzle = attached_shells[veh] or veh
     local ok, x, y, z = pcall(
         vise.native.call, "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3",
         nozzle, 0.0, if boost_active then -1.06 else -1.36, if boost_active then 0.22 else -0.05
@@ -636,14 +1020,6 @@ local function read_veh_control_float(veh: string, key_hash: number): number?
     return nil
 end
 
-local function entity_exists(ent: string?): boolean
-    if ent == nil or not vise.native.handle_valid(ent) then
-        return false
-    end
-    local ok, exists = pcall(vise.native.call, "ENTITY::DOES_ENTITY_EXIST", "h->b", ent)
-    return ok and exists == true
-end
-
 local function get_current_vehicle(ped: string): string?
     local ok_v, veh = pcall(vise.native.call, "PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
     if not ok_v or not vise.native.handle_valid(veh) then
@@ -706,8 +1082,9 @@ end
 
 local function configure_oppressor_bike(veh: string, ped: string?)
     pcall(vise.native.call, "VEHICLE::SET_VEHICLE_FIXED", "h->", veh)
-    pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ENGINE_HEALTH", "h,f32->", veh, 1.0)
-    pcall(vise.native.call, "VEHICLE::SET_VEHICLE_BODY_HEALTH", "h,f32->", veh, 1.0)
+    local hp = if cfg.armor_level > 0 then Sim.armor_health_floor(cfg) else 1.0
+    pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ENGINE_HEALTH", "h,f32->", veh, hp)
+    pcall(vise.native.call, "VEHICLE::SET_VEHICLE_BODY_HEALTH", "h,f32->", veh, hp)
     pcall(vise.native.call, "VEHICLE::SET_VEHICLE_DIRT_LEVEL", "h,f32->", veh, 0.0)
     pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", veh, true, true, false)
     pcall(vise.native.call, "VEHICLE::SET_VEHICLE_TYRES_CAN_BURST", "h,b->", veh, false)
@@ -756,7 +1133,7 @@ local function is_shell_model_available(): boolean
     if not cfg.use_custom_shell then
         return false
     end
-    local want = Sim.shell_model_for_paint(cfg.paint_color)
+    local want = Sim.shell_model_for_config(cfg)
     local ok_w, valid_w = pcall(vise.native.call, "STREAMING::IS_MODEL_VALID", "u64->b", vise.mm3_64(want))
     if ok_w and valid_w == true then
         return true
@@ -769,12 +1146,27 @@ local function is_shell_model_available(): boolean
 end
 
 local function resolve_shell_model(): string
-    local want = Sim.shell_model_for_paint(cfg.paint_color)
+    local want = Sim.shell_model_for_config(cfg)
     local ok_w, valid_w = pcall(vise.native.call, "STREAMING::IS_MODEL_VALID", "u64->b", vise.mm3_64(want))
     if ok_w and valid_w == true then
         return want
     end
     return SHELL_MODEL
+end
+
+local function resolve_part_model(part_name: string): string?
+    if part_name == "weapon_pod" then
+        return Sim.weapon_pod_model(cfg.weapon_loadout)
+    elseif part_name == "engine_mod" then
+        return if cfg.engine_upgrade > 0 then "oppressor2_engine_a" else nil
+    elseif part_name == "wing_l" or part_name == "wing_r" or part_name == "fins_l" or part_name == "fins_r" then
+        local want = Sim.part_model_for_config(part_name, cfg)
+        local ok_v, valid = pcall(vise.native.call, "STREAMING::IS_MODEL_VALID", "u64->b", vise.mm3_64(want))
+        if ok_v and valid == true then
+            return want
+        end
+    end
+    return PART_MODELS[part_name]
 end
 
 local function is_owned_prop_handle(obj: string): boolean
@@ -801,6 +1193,7 @@ local function delete_prop_object(obj: string?)
 end
 
 local function detach_body_shell_only(veh: string)
+    Ptfx.stop_vehicle(veh)
     local obj = attached_shells[veh]
     attached_shells[veh] = nil
     attached_shell_models[veh] = nil
@@ -810,9 +1203,27 @@ local function detach_body_shell_only(veh: string)
     delete_prop_object(obj)
 end
 
+local function detach_single_part(veh: string, pname: string)
+    local parts = attached_parts[veh]
+    if parts ~= nil then
+        local pmap = parts :: { [string]: string? }
+        local obj = pmap[pname]
+        pmap[pname] = nil
+        delete_prop_object(obj)
+    end
+    local pmodels = attached_part_models[veh]
+    if pmodels ~= nil then
+        pmodels[pname] = nil
+    end
+    if pending_part ~= nil and pending_part.veh == veh and pending_part.part_name == pname then
+        pending_part = nil
+    end
+end
+
 local function detach_parts_for_bike(veh: string)
     local parts = attached_parts[veh]
     attached_parts[veh] = nil
+    attached_part_models[veh] = nil
     last_part_poses[veh] = nil
     if pending_part ~= nil and pending_part.veh == veh then
         pending_part = nil
@@ -1210,7 +1621,15 @@ local function step_pending_parts(current_veh: string?)
                         }
                         if attach_part_transform(obj, pp.veh, pp.part_name, pose) then
                             (parts :: { [string]: string })[pp.part_name] = obj
-                            last_part_poses[pp.veh] = nil
+                            local pmodels = attached_part_models[pp.veh]
+                            if pmodels == nil then
+                                pmodels = {}
+                                attached_part_models[pp.veh] = pmodels
+                            end
+                            pmodels[pp.part_name] = pp.model_name
+                            if pp.part_name == "wing_l" or pp.part_name == "wing_r" or pp.part_name == "fins_l" or pp.part_name == "fins_r" then
+                                last_part_poses[pp.veh] = nil
+                            end
                             pending_part = nil
                             emit_action("part_attached", pp.model_name)
                         end
@@ -1229,10 +1648,16 @@ local function step_pending_parts(current_veh: string?)
         return
     end
     local parts = attached_parts[current_veh]
+    local pmodels = attached_part_models[current_veh]
     for _, pname in ipairs(PART_ORDER) do
+        local mname = resolve_part_model(pname)
         local existing_p = if parts ~= nil then (parts :: { [string]: string? })[pname] else nil
-        if existing_p == nil or not entity_exists(existing_p) then
-            local mname = PART_MODELS[pname]
+        local cur_m = if pmodels ~= nil then pmodels[pname] else nil
+        if existing_p ~= nil and entity_exists(existing_p) and (mname == nil or (cur_m ~= nil and cur_m ~= mname)) then
+            detach_single_part(current_veh, pname)
+            existing_p = nil
+        end
+        if mname ~= nil and (existing_p == nil or not entity_exists(existing_p)) then
             local mhash = vise.mm3_64(mname)
             local ok_v, valid = pcall(vise.native.call, "STREAMING::IS_MODEL_VALID", "u64->b", mhash)
             if ok_v and valid == true then
@@ -1264,6 +1689,7 @@ local function restore_all(reason: string)
     tab_hold_s = 0.0
     stop_engine_audio()
     stop_boost()
+    Ptfx.stop_all()
     was_riding_oppressor = false
     detach_all_shells()
     local ped = if vise.native.available() then get_player_ped() else nil
@@ -1276,6 +1702,9 @@ local function restore_all(reason: string)
     converted_bikes = {}
     parked_anchors = {}
     active_bike = nil
+    attached_part_models = {}
+    state.smoke_active_s = 0.0
+    state.jet_heat = 0.0
     state.flight_active = false
     state.airborne = false
     state.wings_deployed = false
@@ -1312,6 +1741,7 @@ vise.on_unload(function(reason: string)
     was_riding_oppressor = false
     if reason == "reload" or reason == "removed" then
         if reason == "removed" then
+            Ptfx.stop_all()
             detach_all_shells()
         end
         local ped = if vise.native.available() then get_player_ped() else nil
@@ -1466,9 +1896,10 @@ local function step_pending_spawn(ped: string)
     end
 end
 
-local function probe_surface(x: number, y: number, z: number): (number?, number, number, number)
+local function probe_surface(x: number, y: number, z: number): (number?, number, number, number, boolean)
     local surf_z: number? = nil
     local snx, sny, snz = 0.0, 0.0, 1.0
+    local is_water = false
 
     buffer.writef32(buf_ground_norm, 0, 0.0)
     buffer.writef32(buf_ground_norm, 4, 0.0)
@@ -1513,10 +1944,11 @@ local function probe_surface(x: number, y: number, z: number): (number?, number,
         if wz == wz and wz > -200.0 and wz < 2000.0 and (surf_z == nil or wz > surf_z) then
             surf_z = wz
             snx, sny, snz = 0.0, 0.0, 1.0
+            is_water = true
         end
     end
 
-    return surf_z, snx, sny, snz
+    return surf_z, snx, sny, snz, is_water
 end
 
 local function probe_ground_z(x: number, y: number, z: number): number?
@@ -1632,6 +2064,7 @@ local function step_parked_oppressors(ped: string, current_veh: string?, step_dt
             pcall(vise.native.call, "ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", veh, 0, false)
             pcall(vise.native.call, "ENTITY::SET_ENTITY_VISIBLE", "h,b->", sh, true)
         end
+        Ptfx.stop_vehicle(veh)
         apply_wing_pose_to_bike(veh, park_pose, false)
 
         pcall(vise.native.call, "VEHICLE::SET_VEHICLE_GRAVITY", "h,b->", veh, false)
@@ -2039,6 +2472,7 @@ local function fire_active_weapon(ped: string, bike: string, yaw_rad: number, bx
             else "Missile away"
         emit_action("fire_missile", state.weapon_mode)
     elseif not cfg.infinite_missiles and state.missiles_ammo <= 0 then
+        play_empty_sfx()
         ui_status_text = "No missiles! (Press R to reload)"
     end
 end
@@ -2093,8 +2527,23 @@ local function step_world_missiles(ped: string, bike: string?, step_dt: number)
     end
 end
 
-local function step_world_countermeasures(step_dt: number)
+local function step_world_countermeasures(step_dt: number, riding_bike: string?)
     ui_cm_fx_points = {}
+    if state.smoke_active_s > 0.0 and riding_bike ~= nil then
+        smoke_fx_accum_s += step_dt
+        if smoke_fx_accum_s >= 0.14 then
+            smoke_fx_accum_s = 0.0
+            local ok_s, sx, sy, sz = pcall(vise.native.call, "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", riding_bike, 0.0, -1.65, 0.15)
+            if ok_s then
+                state.smoke_cycle_idx += 1
+                pcall(vise.native.call, "FIRE::ADD_EXPLOSION", "v3,i32,f32,b,b,f32->", sx, sy, sz, EXP_TAG_EXTINGUISHER_POWDER, 1.0, false, false, 0.0)
+                local sr, sg, sb = Sim.smoke_rgb(cfg, state)
+                pcall(vise.native.call, "GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", sx, sy, sz, sr, sg, sb, 6.5, 60.0)
+            end
+        end
+    else
+        smoke_fx_accum_s = 0.0
+    end
     if #state.cm_fx == 0 then
         return
     end
@@ -2110,6 +2559,9 @@ local function step_world_countermeasures(step_dt: number)
         local fade = Sim.clamp(1.0 - (fx.age_s / fx.max_age_s), 0.0, 1.0)
         if fx.kind == "FLARES" then
             pcall(vise.native.call, "GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", fx.x, fx.y, fx.z, 255, 85, 22, 18.0, 160.0 * fade)
+        elseif fx.kind == "SMOKE" then
+            local sr, sg, sb = Sim.smoke_rgb(cfg, state)
+            pcall(vise.native.call, "GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", fx.x, fx.y, fx.z, sr, sg, sb, 8.0, 70.0 * fade)
         else
             local shimmer = 0.55 + 0.45 * math.abs(math.sin(fx.age_s * 24.0 + fx.seed))
             pcall(vise.native.call, "GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", fx.x, fx.y, fx.z, 200, 235, 255, 14.0, 115.0 * shimmer * fade)
@@ -2146,7 +2598,13 @@ local function step_world_countermeasures(step_dt: number)
 end
 
 local function execute_countermeasures(bike: string)
+    if cfg.countermeasure_mode == "NONE" then
+        play_empty_sfx()
+        ui_status_text = "No countermeasures equipped"
+        return
+    end
     if state.cm_ammo <= 0 then
+        play_empty_sfx()
         ui_status_text = "No countermeasures! (Press R to reload)"
         return
     end
@@ -2191,6 +2649,15 @@ local function execute_countermeasures(bike: string)
         play_sfx(SFX_CM_FLARE)
         ui_status_text = "Flares deployed!"
         trigger_custom_toast("FLARES DEPLOYED", string.format("%d / %d", state.cm_ammo, cfg.max_countermeasures), "icon_flares")
+    elseif mode == "SMOKE" then
+        local ok_s, sx, sy, sz = pcall(vise.native.call, "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", bike, 0.0, -1.8, 0.15)
+        if ok_s then
+            pcall(vise.native.call, "FIRE::ADD_EXPLOSION", "v3,i32,f32,b,b,f32->", sx, sy, sz, EXP_TAG_EXTINGUISHER_POWDER, 1.0, false, false, 0.0)
+        end
+        play_sfx(SFX_CM_SMOKE)
+        local sdef = Sim.smoke_def(cfg.smoke_color)
+        ui_status_text = "Smoke screen: " .. sdef.label
+        trigger_custom_toast("SMOKE SCREEN ACTIVE", sdef.label, "icon_flares")
     else
         local ok_l, lx, ly, lz = pcall(vise.native.call, "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", bike, -1.2, -2.4, 0.3)
         local ok_r, rx, ry, rz = pcall(vise.native.call, "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", bike, 1.2, -2.4, 0.3)
@@ -2302,6 +2769,36 @@ end)
 vise.events.on("oppressor_mk2:cycle_paint", function()
     pending_cycle_paint_delta = 1
 end)
+vise.events.on("oppressor_mk2:cycle_wing_color", function()
+    pending_cycle_wing_color_delta = 1
+end)
+vise.events.on("oppressor_mk2:set_paint", function(payload: any)
+    if type(payload) == "string" then
+        pending_set_paint_id = payload
+    elseif type(payload) == "table" and type(payload.id) == "string" then
+        pending_set_paint_id = payload.id
+    end
+end)
+vise.events.on("oppressor_mk2:cycle_livery", function()
+    pending_cycle_livery_delta = 1
+end)
+vise.events.on("oppressor_mk2:cycle_armor", function()
+    pending_cycle_armor_delta = 1
+end)
+vise.events.on("oppressor_mk2:cycle_engine", function()
+    pending_cycle_engine_delta = 1
+end)
+vise.events.on("oppressor_mk2:cycle_headlight", function()
+    pending_cycle_headlight_delta = 1
+end)
+vise.events.on("oppressor_mk2:cycle_smoke_color", function()
+    pending_cycle_smoke_delta = 1
+end)
+vise.events.on("oppressor_mk2:toggle_wing_tuck", function()
+    cfg.wing_tuck_speed = not cfg.wing_tuck_speed
+    pending_save = true
+    menu_dirty = true
+end)
 vise.events.on("oppressor_mk2:fire", function()
     pending_fire = true
 end)
@@ -2317,16 +2814,29 @@ end)
 
 local function build_vise_menu_json(): string
     local paint_def = Sim.paint_def(cfg.paint_color)
+    local liv_def = Sim.livery_def(cfg.livery)
+    local armor_lbl = Sim.ARMOR_LABELS[math.floor(Sim.clamp(cfg.armor_level, 0, 5))] or "Stock Armor (0%)"
+    local eng_lbl = Sim.ENGINE_LABELS[math.floor(Sim.clamp(cfg.engine_upgrade, 0, 4))] or "Stock Engine (1.00x)"
+    local smoke_def = Sim.smoke_def(cfg.smoke_color)
+    local hl_def = Sim.headlight_def(cfg.headlight_color)
     local aim_label = if state.weapon_mode == "HOMING" then "AUTO-LOCK (HOMING)" else state.weapon_mode
     local items: { Sim.MenuItemDef } = {
         { id = "spawn", label = "Spawn Oppressor Mk II (End)", description = "Spawn and mount Oppressor Mk II nearby.", kind = "action" },
         { id = "convert", label = "Convert / Revert Bike (F6)", description = "Convert current motorcycle or restore it to stock.", kind = "action" },
-        { id = "paint_next", label = "Paint: " .. paint_def.label .. " (Next)", description = "Cycle body paint color live (14 glossy finishes).", kind = "action" },
-        { id = "paint_prev", label = "Paint: Previous Color", description = "Step backward through the 14 glossy Oppressor paints.", kind = "action" },
-        { id = "weapons", label = "Weapons: " .. cfg.weapon_loadout, description = "Terrorbyte weapon workshop preset (ALL / MISSILES / EXPLOSIVE_CANNON / STANDARD_MG).", kind = "action" },
+        { id = "paint_next", label = "Paint (" .. (paint_def.category or "Classic") .. "): " .. paint_def.label .. " (Next)", description = "Cycle official GTA VI vehicle paints live (75 finishes).", kind = "action" },
+        { id = "paint_prev", label = "Paint: Previous Color", description = "Step backward through the 75 Oppressor paints.", kind = "action" },
+        { id = "paint_category", label = "Paint Category: " .. (paint_def.category or "Classic"), description = "Jump between Classic, Metallic, Matte, Metals, and Anodized finishes.", kind = "action" },
+        { id = "wing_color", label = "Blade / Wing Color: " .. Sim.wing_color_label(cfg.wing_color), description = "Color lower wings and extendable upper aero blades independently or match body paint.", kind = "action" },
+        { id = "livery", label = "Livery: " .. liv_def.label, description = "Cycle 3D liveries (None, Dolla Dolla $100 bills, Blue Tartan, Shark, Splatter, Camo, Racing).", kind = "action" },
+        { id = "armor", label = "Armor: " .. armor_lbl, description = "Cycle Terrorbyte armor plating reinforcement (0-100%).", kind = "action" },
+        { id = "engine", label = "Engine: " .. eng_lbl, description = "Cycle EMS engine tuning (1.00x-1.20x thrust + visible supercharger).", kind = "action" },
+        { id = "weapons", label = "Weapons: " .. cfg.weapon_loadout, description = "Terrorbyte weapon workshop preset + swappable nose pods.", kind = "action" },
         { id = "aim_mode", label = "Aim: " .. aim_label, description = "Toggle homing auto-lock vs free-aim / switch weapon mode.", kind = "action" },
-        { id = "cm_mode", label = "Countermeasures: " .. cfg.countermeasure_mode, description = "Switch FLARES vs CHAFF jammer.", kind = "action" },
+        { id = "cm_mode", label = "Countermeasures: " .. cfg.countermeasure_mode, description = "Switch FLARES / CHAFF / SMOKE / NONE.", kind = "action" },
+        { id = "smoke_color", label = "Smoke Trail: " .. smoke_def.label, description = "Cycle countermeasure smoke color (11 GTA Online colors + Patriot).", kind = "action" },
+        { id = "headlights", label = "Headlights: " .. hl_def.label, description = "Cycle Stock / Xenon / 12 Arena War colored headlights.", kind = "action" },
         { id = "reload", label = "Reload Missiles (R)", description = "Refill the 20-missile magazine.", kind = "action" },
+        { id = "wing_tuck_speed", label = "Wing-Tuck 208.7 km/h Air Speed", description = "Hold brake + throttle while airborne to tuck wings and fly at 208.7 km/h.", kind = "toggle", value = cfg.wing_tuck_speed },
         { id = "hover_sink", label = string.format("Mid-Air Hover Sink: %.2f m/s", cfg.air_sink_mps), description = "Cycle slow descent speed when hovering high in mid-air.", kind = "action" },
         { id = "hover_height", label = string.format("Hover Height: %.2f m", cfg.hover_height_m), description = "Cycle ground-cushion target height.", kind = "action" },
         { id = "wall_hover", label = "Wall Hover & Upside-Down", description = "Hover vertically up skyscrapers and peel off into inverted flight.", kind = "toggle", value = cfg.wall_hover },
@@ -2338,13 +2848,13 @@ local function build_vise_menu_json(): string
         { id = "wheel_slowmo", label = "Weapon Wheel Slow-Motion", description = "Slow down time cleanly while choosing weapons on the wheel.", kind = "toggle", value = cfg.wheel_slowmo },
         { id = "use_mph", label = "Use MPH instead of KM/H", description = "Display speed in MPH instead of KM/H.", kind = "toggle", value = cfg.use_mph },
         { id = "invert_pitch", label = "Invert Pitch (Up/Down)", description = "Invert climb/dive controls while flying.", kind = "toggle", value = cfg.invert_pitch },
-        { id = "thruster_lights", label = "Thruster Lights", description = "Dynamic purple jet and orange boost light at exhaust nozzle.", kind = "toggle", value = cfg.thruster_lights },
-        { id = "engine_audio", label = "Real GTA V Engine Audio", description = "Authentic Oppressor Mk II turbine, boost, lock-on and missile WAV audio.", kind = "toggle", value = cfg.engine_audio },
+        { id = "thruster_lights", label = "Thruster Lights & Afterburner", description = "Native Lazer-style jet afterburner PTFX + purple jet / amber boost light.", kind = "toggle", value = cfg.thruster_lights },
+        { id = "engine_audio", label = "Real GTA V Engine Audio", description = "Authentic Oppressor Mk II turbine, boost, lock-on and flare WAV audio.", kind = "toggle", value = cfg.engine_audio },
         { id = "use_custom_shell", label = "Use 3D Oppressor Model", description = "Mount Oppressor Mk II 3D model over hidden donor bike.", kind = "toggle", value = cfg.use_custom_shell },
         { id = "fallback_model", label = "Donor Bike: " .. cfg.fallback_model, description = "Cycle base donor motorcycle used on spawn.", kind = "action" },
         { id = "restore_all", label = "Restore All Bikes", description = "Remove Oppressor conversions and restore stock physics.", kind = "action" },
     }
-    return Sim.encode_vise_menu_json(MENU_ID, "Oppressor Mk II", "Workshop, paint, weapons, wings & flight settings", items)
+    return Sim.encode_vise_menu_json(MENU_ID, "Oppressor Mk II", "Terrorbyte Workshop, paints, liveries, weapons & flight settings", items)
 end
 
 local function sync_vise_menu(force: boolean)
@@ -2394,6 +2904,20 @@ local function poll_vise_menu()
         pending_cycle_paint_delta = 1
     elseif id == "paint_prev" then
         pending_cycle_paint_delta = -1
+    elseif id == "paint_category" then
+        pending_cycle_paint_cat_delta = 1
+    elseif id == "wing_color" then
+        pending_cycle_wing_color_delta = 1
+    elseif id == "livery" then
+        pending_cycle_livery_delta = 1
+    elseif id == "armor" then
+        pending_cycle_armor_delta = 1
+    elseif id == "engine" then
+        pending_cycle_engine_delta = 1
+    elseif id == "smoke_color" then
+        pending_cycle_smoke_delta = 1
+    elseif id == "headlights" then
+        pending_cycle_headlight_delta = 1
     elseif id == "weapons" then
         pending_cycle_loadout = true
     elseif id == "aim_mode" then
@@ -2403,6 +2927,10 @@ local function poll_vise_menu()
         pending_save = true
         menu_dirty = true
         trigger_custom_toast("CM: " .. next_cm, string.format("READY (%d/%d)", state.cm_ammo, cfg.max_countermeasures), if next_cm == "CHAFF" then "icon_chaff" else "icon_flares")
+    elseif id == "wing_tuck_speed" and cmd.kind == "toggle" then
+        cfg.wing_tuck_speed = cmd.value
+        pending_save = true
+        menu_dirty = true
     elseif id == "reload" then
         pending_reload = true
     elseif id == "hover_sink" then
@@ -2488,6 +3016,9 @@ end
 vise.on_tick(function(dt: number)
     local step_dt = Sim.clamp(if dt > 0.0 then dt else (1.0 / 60.0), 0.001, 0.1)
     Sim.step_timers(state, step_dt)
+    if empty_sfx_cooldown_s > 0.0 then
+        empty_sfx_cooldown_s = math.max(0.0, empty_sfx_cooldown_s - step_dt)
+    end
     if toast_timer_s > 0.0 then
         toast_timer_s = math.max(0.0, toast_timer_s - step_dt)
     end
@@ -2519,6 +3050,29 @@ vise.on_tick(function(dt: number)
         emit_action("loadout_cycle", next_lo)
     end
 
+    if pending_set_paint_id ~= nil then
+        local pid = pending_set_paint_id
+        pending_set_paint_id = nil
+        local pdef = Sim.paint_def(pid)
+        cfg.paint_color = pdef.id
+        save_config(cfg)
+        menu_dirty = true
+        pending_swap_paint = true
+        ui_status_text = "Paint: " .. pdef.label
+        emit_action("paint_change", pdef.id)
+    end
+
+    if pending_cycle_paint_cat_delta ~= 0 then
+        local d = pending_cycle_paint_cat_delta
+        pending_cycle_paint_cat_delta = 0
+        local pdef = Sim.cycle_paint_category(cfg, d)
+        save_config(cfg)
+        menu_dirty = true
+        pending_swap_paint = true
+        ui_status_text = "Paint (" .. (pdef.category or "Classic") .. "): " .. pdef.label
+        emit_action("paint_change", pdef.id)
+    end
+
     if pending_cycle_paint_delta ~= 0 then
         local delta = pending_cycle_paint_delta
         pending_cycle_paint_delta = 0
@@ -2528,6 +3082,67 @@ vise.on_tick(function(dt: number)
         pending_swap_paint = true
         ui_status_text = "Paint: " .. next_paint.label
         emit_action("paint_change", next_paint.id)
+    end
+
+    if pending_cycle_wing_color_delta ~= 0 then
+        local delta = pending_cycle_wing_color_delta
+        pending_cycle_wing_color_delta = 0
+        local next_wing = Sim.cycle_wing_color(cfg, delta)
+        save_config(cfg)
+        menu_dirty = true
+        ui_status_text = "Wing Color: " .. next_wing.label
+        emit_action("wing_color_change", next_wing.id)
+    end
+
+    if pending_cycle_livery_delta ~= 0 then
+        local d = pending_cycle_livery_delta
+        pending_cycle_livery_delta = 0
+        local liv = Sim.cycle_livery(cfg, d)
+        save_config(cfg)
+        menu_dirty = true
+        pending_swap_paint = true
+        ui_status_text = "Livery: " .. liv.label
+        emit_action("livery_change", liv.id)
+    end
+
+    if pending_cycle_armor_delta ~= 0 then
+        local d = pending_cycle_armor_delta
+        pending_cycle_armor_delta = 0
+        local lvl = Sim.cycle_armor(cfg, d)
+        save_config(cfg)
+        menu_dirty = true
+        ui_status_text = Sim.ARMOR_LABELS[lvl] or "Stock Armor"
+        emit_action("armor_change", tostring(lvl))
+    end
+
+    if pending_cycle_engine_delta ~= 0 then
+        local d = pending_cycle_engine_delta
+        pending_cycle_engine_delta = 0
+        local lvl = Sim.cycle_engine_upgrade(cfg, d)
+        save_config(cfg)
+        menu_dirty = true
+        ui_status_text = Sim.ENGINE_LABELS[lvl] or "Stock Engine"
+        emit_action("engine_change", tostring(lvl))
+    end
+
+    if pending_cycle_smoke_delta ~= 0 then
+        local d = pending_cycle_smoke_delta
+        pending_cycle_smoke_delta = 0
+        local sdef = Sim.cycle_smoke_color(cfg, d)
+        save_config(cfg)
+        menu_dirty = true
+        ui_status_text = "Smoke: " .. sdef.label
+        emit_action("smoke_change", sdef.id)
+    end
+
+    if pending_cycle_headlight_delta ~= 0 then
+        local d = pending_cycle_headlight_delta
+        pending_cycle_headlight_delta = 0
+        local hdef = Sim.cycle_headlight_color(cfg, d)
+        save_config(cfg)
+        menu_dirty = true
+        ui_status_text = "Headlights: " .. hdef.label
+        emit_action("headlight_change", hdef.id)
     end
 
     menu_sync_accum_s += step_dt
@@ -2663,9 +3278,13 @@ vise.on_tick(function(dt: number)
     ui_riding_oppressor = riding_oppressor
     local ridden_bike = if riding_oppressor then current_veh else nil
     if last_ridden_bike ~= ridden_bike then
+        if last_ridden_bike ~= nil then
+            Ptfx.stop_vehicle(last_ridden_bike)
+        end
         last_ridden_bike = ridden_bike
         stop_boost()
         Sim.clear_lock(state)
+        state.jet_heat = 0.0
         state.speed_limit_mps = nil
         state.airborne = false
         state.altitude_agl = 0.0
@@ -2686,7 +3305,7 @@ vise.on_tick(function(dt: number)
     end
 
     step_world_missiles(ped, current_veh, step_dt)
-    step_world_countermeasures(step_dt)
+    step_world_countermeasures(step_dt, if riding_oppressor then current_veh else nil)
     step_parked_oppressors(ped, current_veh, step_dt)
 
     if riding_oppressor and current_veh ~= nil and cfg.use_custom_shell and attached_shells[current_veh] == nil and pending_shell == nil then
@@ -3043,12 +3662,26 @@ vise.on_tick(function(dt: number)
         stop_boost()
     end
     step_engine_audio(bx, by, bz, throttle, boost_active, boost_triggered, airbrake)
-    step_thruster_lights(current_veh, step_dt, throttle, boost_active)
+    local horiz_speed_mps = math.sqrt(cur_vx * cur_vx + cur_vy * cur_vy)
+    step_thruster_lights(current_veh, step_dt, throttle, boost_active, horiz_speed_mps)
+
+    if cfg.armor_level > 0 then
+        armor_heal_accum_s += step_dt
+        if armor_heal_accum_s >= 1.0 then
+            armor_heal_accum_s = 0.0
+            local hp_floor = Sim.armor_health_floor(cfg)
+            pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ENGINE_HEALTH", "h,f32->", current_veh, hp_floor)
+            pcall(vise.native.call, "VEHICLE::SET_VEHICLE_BODY_HEALTH", "h,f32->", current_veh, hp_floor)
+        end
+    else
+        armor_heal_accum_s = 0.0
+    end
 
     if state.flight_active then
         set_rider_stunt_protection(ped, true)
         pcall(vise.native.call, "VEHICLE::SET_VEHICLE_GRAVITY", "h,b->", current_veh, false)
-        local gz, gnx, gny, gnz = probe_surface(bx, by, bz)
+        local gz, gnx, gny, gnz, is_water = probe_surface(bx, by, bz)
+        Ptfx.step_downwash(current_veh, if gz ~= nil then (bz - gz) else nil, is_water)
         local wall_probe = probe_wall_surface(current_veh, bx, by, bz, yaw_rad)
         local prev_wall = state.wall_active
         local prev_inv = state.inverted
@@ -3109,6 +3742,7 @@ vise.on_tick(function(dt: number)
         ui_speed_mps = out.speed_mps
         ui_altitude_agl = out.altitude_agl
     else
+        Ptfx.step_downwash(current_veh, nil, false)
         -- With flight off, braking affects only horizontal speed. Leave suspension to the donor.
         local limit = Sim.step_speed_limit(state, cfg, step_dt, 0.0, boost_active)
         local nvx, nvy, nvz = cur_vx, cur_vy, cur_vz
@@ -3738,8 +4372,12 @@ vise.ui.on_menu(function()
         end
 
         vise.ui.separator()
-        vise.ui.text("Workshop / Customization:")
+        vise.ui.text("Terrorbyte Workshop / Customization:")
         local paint_def = Sim.paint_def(cfg.paint_color)
+        if vise.ui.button("Cat: " .. (paint_def.category or "Classic")) then
+            pending_cycle_paint_cat_delta = 1
+        end
+        vise.ui.same_line()
         if vise.ui.button("< Prev") then
             pending_cycle_paint_delta = -1
         end
@@ -3750,13 +4388,47 @@ vise.ui.on_menu(function()
             pending_cycle_paint_delta = 1
         end
 
+        local liv_def = Sim.livery_def(cfg.livery)
+        if vise.ui.button("Wing / Blade Color: " .. Sim.wing_color_label(cfg.wing_color)) then
+            pending_cycle_wing_color_delta = 1
+        end
+        if vise.ui.button("Livery: " .. liv_def.label) then
+            pending_cycle_livery_delta = 1
+        end
+
+        local armor_lbl = Sim.ARMOR_LABELS[math.floor(Sim.clamp(cfg.armor_level, 0, 5))] or "Stock Armor (0%)"
+        if vise.ui.button("Armor: " .. armor_lbl) then
+            pending_cycle_armor_delta = 1
+        end
+        vise.ui.same_line()
+        local eng_lbl = Sim.ENGINE_LABELS[math.floor(Sim.clamp(cfg.engine_upgrade, 0, 4))] or "Stock Engine (1.00x)"
+        if vise.ui.button("Engine: " .. eng_lbl) then
+            pending_cycle_engine_delta = 1
+        end
+
         if vise.ui.button("Weapons: " .. cfg.weapon_loadout) then
             pending_cycle_loadout = true
+        end
+
+        local smoke_def = Sim.smoke_def(cfg.smoke_color)
+        if vise.ui.button("Smoke: " .. smoke_def.label) then
+            pending_cycle_smoke_delta = 1
+        end
+        vise.ui.same_line()
+        local hl_def = Sim.headlight_def(cfg.headlight_color)
+        if vise.ui.button("Headlights: " .. hl_def.label) then
+            pending_cycle_headlight_delta = 1
         end
 
         local new_wings, ch_wings = vise.ui.checkbox("Animated Wings & Fins", cfg.animated_wings)
         if ch_wings then
             cfg.animated_wings = new_wings
+            pending_save = true
+        end
+
+        local new_tuck, ch_tuck = vise.ui.checkbox("Wing-Tuck 208.7 km/h Air Speed", cfg.wing_tuck_speed)
+        if ch_tuck then
+            cfg.wing_tuck_speed = new_tuck
             pending_save = true
         end
 

@@ -829,3 +829,87 @@ T.test("sim 3D pitched boost, low-altitude wing deploy, dive glide, and 0.15s ho
         T.truthy(m.vx > 5.0, "missile must begin homing turn once past 0.15s delay")
     end
 end)
+
+T.test("sim full GTA VI paint catalog, liveries, armor/EMS upgrades, smoke/headlights & wing-tuck", function()
+    local cfg = Sim.clone_defaults()
+    -- 1. Catalog completeness & legacy 14 stability
+    T.truthy(#Sim.PAINT_COLORS >= 66, "expected >= 66 official GTA VI paints")
+    T.equal(Sim.PAINT_COLORS[1].id, "black")
+    T.equal(Sim.PAINT_COLORS[1].model, "oppressor2_shell")
+    T.equal(Sim.PAINT_COLORS[14].id, "teal")
+    local cat_jump = Sim.cycle_paint_category(cfg, 1)
+    T.equal(cat_jump.category, "Metallic")
+
+    -- 2. 6 Liveries & weapon pods
+    T.equal(#Sim.LIVERIES, 7)
+    cfg.livery = "dolla"
+    T.equal(Sim.shell_model_for_config(cfg), "oppressor2_shell_liv_dolla")
+    cfg.livery = "none"
+    T.equal(Sim.shell_model_for_config(cfg), cat_jump.model)
+    T.equal(Sim.weapon_pod_model("ALL"), "oppressor2_pod_rockets")
+    T.equal(Sim.weapon_pod_model("EXPLOSIVE_CANNON"), "oppressor2_pod_cannon")
+    T.equal(Sim.weapon_pod_model("STANDARD_MG"), "oppressor2_pod_mg")
+
+    -- 2b. Colored wings & upper extendable aero blades
+    T.equal(Sim.wing_color_label("match"), "Match Body Paint")
+    T.equal(Sim.wing_color_label("red"), "Red")
+    T.equal(Sim.part_model_for_config("wing_l", cfg), Sim.part_model_for_config("wing_l", { paint_color = cfg.paint_color, wing_color = "match" } :: any))
+    cfg.paint_color = "matte_blue"
+    cfg.wing_color = "match"
+    T.equal(Sim.part_model_for_config("fins_l", cfg), "oppressor2_fins_l_matte_blue")
+    T.equal(Sim.part_model_for_config("wing_r", cfg), "oppressor2_wing_r_matte_blue")
+    local wc = Sim.cycle_wing_color(cfg, 1)
+    T.equal(wc.id, "black")
+    T.equal(Sim.part_model_for_config("fins_r", cfg), "oppressor2_fins_r")
+    local wc2 = Sim.cycle_wing_color(cfg, 1)
+    T.equal(wc2.id, "white")
+    T.equal(Sim.part_model_for_config("fins_l", cfg), "oppressor2_fins_l_white")
+    T.equal(Sim.cycle_wing_color(cfg, -1).id, "black")
+    T.equal(Sim.cycle_wing_color(cfg, -1).id, "match")
+    local san_wc = Sim.sanitize_config({ wing_color = "red" })
+    T.equal(san_wc.wing_color, "red")
+    local san_bad_wc = Sim.sanitize_config({ wing_color = "nonexistent_paint" })
+    T.equal(san_bad_wc.wing_color, "match")
+
+    -- 3. Armor floor & EMS engine scaling
+    T.equal(Sim.armor_health_floor(cfg), 0.0)
+    Sim.cycle_armor(cfg, 1)
+    T.equal(Sim.armor_health_floor(cfg), 1200.0)
+    T.near(Sim.engine_accel_mult(cfg), 1.0, 1e-4)
+    Sim.cycle_engine_upgrade(cfg, -1)
+    T.equal(cfg.engine_upgrade, 4)
+    T.near(Sim.engine_accel_mult(cfg), 1.20, 1e-4)
+
+    -- 4. Countermeasures FLARES -> CHAFF -> SMOKE -> NONE -> FLARES + Patriot smoke + Headlights
+    T.equal(Sim.cycle_countermeasure(cfg), "CHAFF")
+    T.equal(Sim.cycle_countermeasure(cfg), "SMOKE")
+    T.equal(Sim.cycle_countermeasure(cfg), "NONE")
+    local state = Sim.new_state(cfg)
+    local ok_none, _ = Sim.deploy_countermeasure(state, cfg)
+    T.equal(ok_none, false)
+    T.equal(Sim.cycle_countermeasure(cfg), "FLARES")
+    cfg.countermeasure_mode = "SMOKE"
+    cfg.smoke_color = "patriot"
+    local r1, g1, b1 = Sim.smoke_rgb(cfg, state)
+    state.smoke_cycle_idx = 1
+    local r2, g2, b2 = Sim.smoke_rgb(cfg, state)
+    state.smoke_cycle_idx = 2
+    local r3, g3, b3 = Sim.smoke_rgb(cfg, state)
+    T.truthy(r1 > 200 and b1 < 80, "Patriot step 1 Red")
+    T.truthy(r2 > 220 and g2 > 220 and b2 > 220, "Patriot step 2 White")
+    T.truthy(b3 > 200 and r3 < 80, "Patriot step 3 Blue")
+    T.truthy(#Sim.SMOKE_COLORS == 11 and #Sim.HEADLIGHT_COLORS == 14)
+
+    -- 5. Optional Wing-Tuck 208.7 km/h air speed toggle
+    cfg.wing_tuck_speed = true
+    local s_wt = Sim.new_state(cfg)
+    s_wt.flight_active = true
+    s_wt.airborne = true
+    local p_wt: Sim.BikePose = {
+        x = 0, y = 0, z = 40, vx = 0, vy = 56.0, vz = 0,
+        pitch_rad = 0, roll_rad = 0, yaw_rad = 0, ground_z = 0,
+    }
+    local out_wt = Sim.step_flight(s_wt, cfg, 0.05, { throttle = 1.0, steer = 0.0, climb = 0.0, airbrake = true }, p_wt, false, false)
+    T.truthy(out_wt.vy > cfg.max_air_mps + 5.0 and out_wt.vy <= cfg.max_road_mps + 0.1, "wing-tuck must unlock road top speed in mid-air")
+    T.equal(s_wt.wings_deployed, false)
+end)

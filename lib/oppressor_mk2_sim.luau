@@ -6,7 +6,7 @@ local Sim = {}
 
 export type WeaponMode = "HOMING" | "MISSILES" | "EXPLOSIVE_MG" | "STANDARD_MG" | "UNARMED"
 export type WeaponLoadout = "ALL" | "MISSILES" | "EXPLOSIVE_CANNON" | "STANDARD_MG"
-export type CountermeasureMode = "FLARES" | "CHAFF"
+export type CountermeasureMode = "FLARES" | "CHAFF" | "SMOKE" | "NONE"
 export type LockState = "IDLE" | "ACQUIRING" | "LOCKED"
 export type WheelTab = "WEAPONS" | "ITEMS"
 
@@ -24,6 +24,21 @@ export type PaintColorDef = {
     id: string,
     label: string,
     model: string,
+    category: string?,
+}
+
+export type LiveryDef = {
+    id: string,
+    label: string,
+    model: string?,
+}
+
+export type ColorPresetDef = {
+    id: string,
+    label: string,
+    r: number,
+    g: number,
+    b: number,
 }
 
 export type WingPose = {
@@ -102,6 +117,13 @@ export type OppressorConfig = {
     fallback_model: string,
     use_custom_shell: boolean,
     paint_color: string,
+    wing_color: string,
+    livery: string,
+    armor_level: number,
+    engine_upgrade: number,
+    smoke_color: string,
+    headlight_color: string,
+    wing_tuck_speed: boolean,
     animated_wings: boolean,
     invert_pitch: boolean,
     thruster_lights: boolean,
@@ -245,6 +267,9 @@ export type OppressorState = {
     mg_barrel_toggle: boolean,
     missile_pod_toggle: boolean,
     jet_heat: number,
+    hover_bob_phase: number,
+    smoke_active_s: number,
+    smoke_cycle_idx: number,
     total_missiles_fired: number,
     total_boosts: number,
 }
@@ -259,21 +284,142 @@ Sim.WEAPON_ORDER = { "HOMING", "MISSILES", "EXPLOSIVE_MG", "STANDARD_MG" } :: { 
 Sim.WEAPON_LOADOUTS = { "ALL", "MISSILES", "EXPLOSIVE_CANNON", "STANDARD_MG" } :: { WeaponLoadout }
 
 Sim.PAINT_COLORS = {
-    { id = "black", label = "Black", model = "oppressor2_shell" },
-    { id = "white", label = "White", model = "oppressor2_shell_white" },
-    { id = "silver", label = "Silver", model = "oppressor2_shell_silver" },
-    { id = "red", label = "Red", model = "oppressor2_shell_red" },
-    { id = "darkred", label = "Dark Red", model = "oppressor2_shell_darkred" },
-    { id = "blue", label = "Blue", model = "oppressor2_shell_blue" },
-    { id = "cyan", label = "Cyan", model = "oppressor2_shell_cyan" },
-    { id = "purple", label = "Purple", model = "oppressor2_shell_purple" },
-    { id = "pink", label = "Pink", model = "oppressor2_shell_pink" },
-    { id = "green", label = "Green", model = "oppressor2_shell_green" },
-    { id = "gold", label = "Gold", model = "oppressor2_shell_gold" },
-    { id = "yellow", label = "Yellow", model = "oppressor2_shell_yellow" },
-    { id = "amber", label = "Amber", model = "oppressor2_shell_amber" },
-    { id = "teal", label = "Teal", model = "oppressor2_shell_teal" },
+    -- Legacy 14 core IDs preserved in exact order for backwards compatibility
+    { id = "black", label = "Black", model = "oppressor2_shell", category = "Classic" },
+    { id = "white", label = "White", model = "oppressor2_shell_white", category = "Classic" },
+    { id = "silver", label = "Silver", model = "oppressor2_shell_silver", category = "Metallic" },
+    { id = "red", label = "Red", model = "oppressor2_shell_red", category = "Classic" },
+    { id = "darkred", label = "Dark Red", model = "oppressor2_shell_darkred", category = "Classic" },
+    { id = "blue", label = "Blue", model = "oppressor2_shell_blue", category = "Classic" },
+    { id = "cyan", label = "Cyan", model = "oppressor2_shell_cyan", category = "Classic" },
+    { id = "purple", label = "Purple", model = "oppressor2_shell_purple", category = "Classic" },
+    { id = "pink", label = "Pink", model = "oppressor2_shell_pink", category = "Classic" },
+    { id = "green", label = "Green", model = "oppressor2_shell_green", category = "Classic" },
+    { id = "gold", label = "Gold", model = "oppressor2_shell_gold", category = "Metals" },
+    { id = "yellow", label = "Yellow", model = "oppressor2_shell_yellow", category = "Classic" },
+    { id = "amber", label = "Amber", model = "oppressor2_shell_amber", category = "Classic" },
+    { id = "teal", label = "Teal", model = "oppressor2_shell_teal", category = "Classic" },
+    -- Official GTA VI vehicle paint catalog (Classic / Metallic / Matte / Metals / Anodized)
+    { id = "graphite", label = "Graphite", model = "oppressor2_shell_charcoal", category = "Metallic" },
+    { id = "carbon_black", label = "Metallic Carbon Black", model = "oppressor2_shell", category = "Metallic" },
+    { id = "anthracite", label = "Anthracite Black", model = "oppressor2_shell_charcoal", category = "Classic" },
+    { id = "black_steel", label = "Black Steel", model = "oppressor2_shell_darkslate", category = "Metallic" },
+    { id = "dark_steel", label = "Dark Steel", model = "oppressor2_shell_slate", category = "Metallic" },
+    { id = "bluish_silver", label = "Bluish Silver", model = "oppressor2_shell_bluegrey", category = "Metallic" },
+    { id = "rolled_steel", label = "Rolled Steel", model = "oppressor2_shell_midgrey", category = "Metallic" },
+    { id = "stone_silver", label = "Stone Silver", model = "oppressor2_shell_silver", category = "Metallic" },
+    { id = "ice_white", label = "Ice White", model = "oppressor2_shell_white", category = "Classic" },
+    { id = "frost_white", label = "Frost White", model = "oppressor2_shell_nearwhite", category = "Classic" },
+    { id = "garnet_red", label = "Garnet Red", model = "oppressor2_shell_darkred", category = "Metallic" },
+    { id = "torino_red", label = "Torino Red", model = "oppressor2_shell_red", category = "Metallic" },
+    { id = "formula_red", label = "Formula Red", model = "oppressor2_shell_red", category = "Classic" },
+    { id = "lava_red", label = "Lava Red", model = "oppressor2_shell_red", category = "Metallic" },
+    { id = "blaze_red", label = "Blaze Red", model = "oppressor2_shell_red", category = "Metallic" },
+    { id = "grace_red", label = "Grace Red", model = "oppressor2_shell_darkred", category = "Metallic" },
+    { id = "sunset_red", label = "Sunset Red", model = "oppressor2_shell_rust", category = "Metallic" },
+    { id = "cabernet_red", label = "Cabernet Red", model = "oppressor2_shell_darkred", category = "Metallic" },
+    { id = "wine_red", label = "Wine Red", model = "oppressor2_shell_darkred", category = "Metallic" },
+    { id = "candy_red", label = "Candy Red", model = "oppressor2_shell_red", category = "Metallic" },
+    { id = "sunrise_orange", label = "Sunrise Orange", model = "oppressor2_shell_amber", category = "Metallic" },
+    { id = "classic_orange", label = "Classic Orange", model = "oppressor2_shell_amber", category = "Classic" },
+    { id = "race_yellow", label = "Race Yellow", model = "oppressor2_shell_yellow", category = "Classic" },
+    { id = "dew_yellow", label = "Dew Yellow", model = "oppressor2_shell_yellow", category = "Classic" },
+    { id = "dark_green", label = "Dark Green", model = "oppressor2_shell_darkgreen", category = "Classic" },
+    { id = "racing_green", label = "Racing Green", model = "oppressor2_shell_forestgreen", category = "Metallic" },
+    { id = "sea_green", label = "Sea Green", model = "oppressor2_shell_teal", category = "Metallic" },
+    { id = "olive_green", label = "Olive Green", model = "oppressor2_shell_olive", category = "Classic" },
+    { id = "bright_green", label = "Lime Green", model = "oppressor2_shell_green", category = "Classic" },
+    { id = "gasoline_green", label = "Gasoline Green", model = "oppressor2_shell_teal", category = "Metallic" },
+    { id = "midnight_blue", label = "Midnight Blue", model = "oppressor2_shell_darkslate", category = "Metallic" },
+    { id = "galaxy_blue", label = "Galaxy Blue", model = "oppressor2_shell_blue", category = "Metallic" },
+    { id = "mariner_blue", label = "Mariner Blue", model = "oppressor2_shell_blue", category = "Metallic" },
+    { id = "harbor_blue", label = "Harbor Blue", model = "oppressor2_shell_slate", category = "Metallic" },
+    { id = "diamond_blue", label = "Diamond Blue", model = "oppressor2_shell_cyan", category = "Metallic" },
+    { id = "surf_blue", label = "Surf Blue", model = "oppressor2_shell_cyan", category = "Classic" },
+    { id = "ultra_blue", label = "Ultra Blue", model = "oppressor2_shell_blue", category = "Classic" },
+    { id = "schafter_purple", label = "Schafter Purple", model = "oppressor2_shell_purple", category = "Metallic" },
+    { id = "spinnaker_purple", label = "Spinnaker Purple", model = "oppressor2_shell_purple", category = "Metallic" },
+    { id = "midnight_purple", label = "Midnight Purple", model = "oppressor2_shell_purple", category = "Metallic" },
+    { id = "hot_pink", label = "Pfister / Hot Pink", model = "oppressor2_shell_pink", category = "Classic" },
+    { id = "chocolate_brown", label = "Chocolate Brown", model = "oppressor2_shell_brown", category = "Classic" },
+    { id = "bison_brown", label = "Bison Brown", model = "oppressor2_shell_brown", category = "Metallic" },
+    { id = "saddle_brown", label = "Saddle Brown", model = "oppressor2_shell_rust", category = "Metallic" },
+    { id = "matte_black", label = "Matte Black", model = "oppressor2_shell_matte_black", category = "Matte" },
+    { id = "matte_gray", label = "Matte Gray", model = "oppressor2_shell_matte_grey", category = "Matte" },
+    { id = "matte_white", label = "Matte Ice White", model = "oppressor2_shell_matte_white", category = "Matte" },
+    { id = "matte_red", label = "Matte Red", model = "oppressor2_shell_matte_red", category = "Matte" },
+    { id = "matte_blue", label = "Matte Midnight Blue", model = "oppressor2_shell_matte_blue", category = "Matte" },
+    { id = "matte_green", label = "Matte Forest Green", model = "oppressor2_shell_matte_green", category = "Matte" },
+    { id = "matte_olive", label = "Matte Olive Drab", model = "oppressor2_shell_matte_olive", category = "Matte" },
+    { id = "matte_purple", label = "Matte Midnight Purple", model = "oppressor2_shell_matte_purple", category = "Matte" },
+    { id = "brushed_steel", label = "Brushed Steel", model = "oppressor2_shell_midgrey", category = "Metals" },
+    { id = "brushed_aluminium", label = "Brushed Aluminium", model = "oppressor2_shell_nearwhite", category = "Metals" },
+    { id = "pure_gold", label = "Pure Gold", model = "oppressor2_shell_gold", category = "Metals" },
+    { id = "anodized_gold", label = "Anodized Gold", model = "oppressor2_shell_gold", category = "Anodized" },
+    { id = "anodized_copper", label = "Anodized Copper", model = "oppressor2_shell_rust", category = "Anodized" },
+    { id = "anodized_blue", label = "Anodized Blue", model = "oppressor2_shell_blue", category = "Anodized" },
+    { id = "anodized_green", label = "Anodized Green", model = "oppressor2_shell_green", category = "Anodized" },
+    { id = "anodized_wine", label = "Anodized Wine", model = "oppressor2_shell_darkred", category = "Anodized" },
+    { id = "anodized_purple", label = "Anodized Purple", model = "oppressor2_shell_purple", category = "Anodized" },
 } :: { PaintColorDef }
+
+Sim.LIVERIES = {
+    { id = "none", label = "None", model = nil },
+    { id = "dolla", label = "Dolla Dolla ($100)", model = "oppressor2_shell_liv_dolla" },
+    { id = "tartan", label = "Blue Tartan", model = "oppressor2_shell_liv_tartan" },
+    { id = "shark", label = "Naval Shark Teeth", model = "oppressor2_shell_liv_shark" },
+    { id = "splatter", label = "Urban Splatter", model = "oppressor2_shell_liv_splatter" },
+    { id = "camo", label = "Digital Camo", model = "oppressor2_shell_liv_camo" },
+    { id = "racing", label = "Velocity Racing", model = "oppressor2_shell_liv_racing" },
+} :: { LiveryDef }
+
+Sim.ARMOR_LABELS = {
+    [0] = "Stock Armor (0%)",
+    [1] = "Armor Upgrade 20%",
+    [2] = "Armor Upgrade 40%",
+    [3] = "Armor Upgrade 60%",
+    [4] = "Armor Upgrade 80%",
+    [5] = "Armor Upgrade 100%",
+}
+
+Sim.ENGINE_LABELS = {
+    [0] = "Stock Engine (1.00x)",
+    [1] = "EMS Tune Level 1 (1.05x)",
+    [2] = "EMS Tune Level 2 (1.10x)",
+    [3] = "EMS Tune Level 3 (1.15x)",
+    [4] = "EMS Tune Level 4 (1.20x)",
+}
+
+Sim.SMOKE_COLORS = {
+    { id = "white", label = "White Smoke", r = 235, g = 238, b = 242 },
+    { id = "black", label = "Black Smoke", r = 38, g = 40, b = 45 },
+    { id = "blue", label = "Blue Smoke", r = 45, g = 135, b = 255 },
+    { id = "yellow", label = "Yellow Smoke", r = 245, g = 215, b = 45 },
+    { id = "purple", label = "Purple Smoke", r = 165, g = 65, b = 245 },
+    { id = "orange", label = "Orange Smoke", r = 250, g = 135, b = 35 },
+    { id = "green", label = "Green Smoke", r = 55, g = 215, b = 75 },
+    { id = "red", label = "Red Smoke", r = 238, g = 42, b = 42 },
+    { id = "pink", label = "Pink Smoke", r = 250, g = 115, b = 185 },
+    { id = "brown", label = "Brown Smoke", r = 135, g = 92, b = 55 },
+    { id = "patriot", label = "Patriot Smoke", r = 238, g = 42, b = 42 },
+} :: { ColorPresetDef }
+
+Sim.HEADLIGHT_COLORS = {
+    { id = "stock", label = "Stock Headlight", r = 255, g = 248, b = 232 },
+    { id = "xenon", label = "Xenon Lights", r = 225, g = 242, b = 255 },
+    { id = "blue", label = "Blue Headlights", r = 35, g = 110, b = 255 },
+    { id = "electric_blue", label = "Electric Blue", r = 30, g = 205, b = 255 },
+    { id = "mint_green", label = "Mint Green", r = 75, g = 255, b = 175 },
+    { id = "lime_green", label = "Lime Green", r = 135, g = 255, b = 40 },
+    { id = "yellow", label = "Yellow", r = 255, g = 235, b = 45 },
+    { id = "golden_shower", label = "Golden Shower", r = 255, g = 185, b = 35 },
+    { id = "orange", label = "Orange", r = 255, g = 115, b = 20 },
+    { id = "red", label = "Red", r = 255, g = 35, b = 35 },
+    { id = "pony_pink", label = "Pony Pink", r = 255, g = 155, b = 220 },
+    { id = "hot_pink", label = "Hot Pink", r = 255, g = 45, b = 165 },
+    { id = "purple", label = "Purple", r = 155, g = 45, b = 255 },
+    { id = "blacklight", label = "Blacklight", r = 95, g = 25, b = 220 },
+} :: { ColorPresetDef }
 
 Sim.FALLBACK_MODELS = { "pulsebike", "carbonrs", "lectro", "sanchez" } :: { string }
 
@@ -316,6 +462,13 @@ Sim.DEFAULTS = {
     fallback_model = "pulsebike",
     use_custom_shell = true,
     paint_color = "black",
+    wing_color = "match",
+    livery = "none",
+    armor_level = 0,
+    engine_upgrade = 0,
+    smoke_color = "white",
+    headlight_color = "stock",
+    wing_tuck_speed = false,
     animated_wings = true,
     invert_pitch = false,
     thruster_lights = true,
@@ -430,6 +583,32 @@ local function is_valid_paint(v: any): boolean
     return false
 end
 
+local function is_valid_in_list(list: { { id: string } }, v: any): boolean
+    if type(v) ~= "string" then
+        return false
+    end
+    for _, item in ipairs(list) do
+        if item.id == v then
+            return true
+        end
+    end
+    return false
+end
+
+local function cycle_in_list<T>(list: { T & { id: string } }, cur_id: string, delta: number?): T & { id: string }
+    local step = if delta ~= nil and delta < 0 then -1 else 1
+    local idx = 1
+    for i, item in ipairs(list) do
+        if item.id == cur_id then
+            idx = i
+            break
+        end
+    end
+    local count = #list
+    local next_idx = ((idx - 1 + step) % count) + 1
+    return list[next_idx]
+end
+
 function Sim.paint_def(paint_id: string): PaintColorDef
     for _, p in ipairs(Sim.PAINT_COLORS) do
         if p.id == paint_id then
@@ -439,23 +618,183 @@ function Sim.paint_def(paint_id: string): PaintColorDef
     return Sim.PAINT_COLORS[1]
 end
 
+function Sim.livery_def(livery_id: string): LiveryDef
+    for _, l in ipairs(Sim.LIVERIES) do
+        if l.id == livery_id then
+            return l
+        end
+    end
+    return Sim.LIVERIES[1]
+end
+
+function Sim.smoke_def(smoke_id: string): ColorPresetDef
+    for _, c in ipairs(Sim.SMOKE_COLORS) do
+        if c.id == smoke_id then
+            return c
+        end
+    end
+    return Sim.SMOKE_COLORS[1]
+end
+
+function Sim.headlight_def(hl_id: string): ColorPresetDef
+    for _, h in ipairs(Sim.HEADLIGHT_COLORS) do
+        if h.id == hl_id then
+            return h
+        end
+    end
+    return Sim.HEADLIGHT_COLORS[1]
+end
+
 function Sim.shell_model_for_paint(paint_id: string): string
     return Sim.paint_def(paint_id).model
 end
 
+function Sim.shell_model_for_config(cfg: OppressorConfig): string
+    local liv = Sim.livery_def(cfg.livery)
+    if liv.model ~= nil then
+        return liv.model
+    end
+    return Sim.shell_model_for_paint(cfg.paint_color)
+end
+
+function Sim.wing_color_label(wing_color_id: string): string
+    if wing_color_id == "match" or wing_color_id == "" then
+        return "Match Body Paint"
+    end
+    return Sim.paint_def(wing_color_id).label
+end
+
+function Sim.part_model_for_config(part_name: string, cfg: OppressorConfig): string
+    local effective_paint = if cfg.wing_color == "match" or cfg.wing_color == "" then cfg.paint_color else cfg.wing_color
+    local shell_model = Sim.shell_model_for_paint(effective_paint)
+    local suffix = string.sub(shell_model, #"oppressor2_shell" + 1)
+    return "oppressor2_" .. part_name .. suffix
+end
+
+function Sim.weapon_pod_model(loadout: WeaponLoadout): string
+    if loadout == "EXPLOSIVE_CANNON" then
+        return "oppressor2_pod_cannon"
+    elseif loadout == "STANDARD_MG" then
+        return "oppressor2_pod_mg"
+    end
+    return "oppressor2_pod_rockets"
+end
+
+function Sim.engine_accel_mult(cfg: OppressorConfig): number
+    local lvl = math.floor(Sim.clamp(cfg.engine_upgrade, 0, 4))
+    return 1.0 + 0.05 * lvl
+end
+
+function Sim.armor_health_floor(cfg: OppressorConfig): number
+    local lvl = math.floor(Sim.clamp(cfg.armor_level, 0, 5))
+    if lvl <= 0 then
+        return 0.0
+    end
+    return 1000.0 + 200.0 * lvl
+end
+
+local PATRIOT_RGB = {
+    { 238, 42, 42 },
+    { 246, 246, 252 },
+    { 38, 108, 248 },
+}
+
+function Sim.smoke_rgb(cfg: OppressorConfig, state: OppressorState?): (number, number, number)
+    if cfg.smoke_color == "patriot" then
+        local idx = if state ~= nil then (state.smoke_cycle_idx % 3) + 1 else 1
+        local c = PATRIOT_RGB[idx]
+        return c[1], c[2], c[3]
+    end
+    local d = Sim.smoke_def(cfg.smoke_color)
+    return d.r, d.g, d.b
+end
+
 function Sim.cycle_paint_color(cfg: OppressorConfig, delta: number?): PaintColorDef
+    local next_def = cycle_in_list(Sim.PAINT_COLORS, cfg.paint_color, delta)
+    cfg.paint_color = next_def.id
+    return next_def
+end
+
+function Sim.cycle_paint_category(cfg: OppressorConfig, delta: number?): PaintColorDef
     local step = if delta ~= nil and delta < 0 then -1 else 1
+    local cur_cat = Sim.paint_def(cfg.paint_color).category or "Classic"
+    local cats: { string } = {}
+    local seen: { [string]: boolean } = {}
+    for _, p in ipairs(Sim.PAINT_COLORS) do
+        local c = p.category or "Classic"
+        if not seen[c] then
+            seen[c] = true
+            table.insert(cats, c)
+        end
+    end
     local idx = 1
-    for i, p in ipairs(Sim.PAINT_COLORS) do
-        if p.id == cfg.paint_color then
+    for i, c in ipairs(cats) do
+        if c == cur_cat then
             idx = i
             break
         end
     end
-    local count = #Sim.PAINT_COLORS
+    local target_cat = cats[((idx - 1 + step) % #cats) + 1]
+    for _, p in ipairs(Sim.PAINT_COLORS) do
+        if (p.category or "Classic") == target_cat then
+            cfg.paint_color = p.id
+            return p
+        end
+    end
+    return Sim.paint_def(cfg.paint_color)
+end
+
+function Sim.cycle_wing_color(cfg: OppressorConfig, delta: number?): { id: string, label: string }
+    local step = if delta ~= nil and delta < 0 then -1 else 1
+    local count = #Sim.PAINT_COLORS + 1
+    local idx = 1
+    if cfg.wing_color ~= "match" and cfg.wing_color ~= "" then
+        for i, p in ipairs(Sim.PAINT_COLORS) do
+            if p.id == cfg.wing_color then
+                idx = i + 1
+                break
+            end
+        end
+    end
     local next_idx = ((idx - 1 + step) % count) + 1
-    local next_def = Sim.PAINT_COLORS[next_idx]
-    cfg.paint_color = next_def.id
+    if next_idx == 1 then
+        cfg.wing_color = "match"
+        return { id = "match", label = "Match Body Paint" }
+    end
+    local next_paint = Sim.PAINT_COLORS[next_idx - 1]
+    cfg.wing_color = next_paint.id
+    return { id = next_paint.id, label = next_paint.label }
+end
+
+function Sim.cycle_livery(cfg: OppressorConfig, delta: number?): LiveryDef
+    local next_def = cycle_in_list(Sim.LIVERIES, cfg.livery, delta)
+    cfg.livery = next_def.id
+    return next_def
+end
+
+function Sim.cycle_armor(cfg: OppressorConfig, delta: number?): number
+    local step = if delta ~= nil and delta < 0 then -1 else 1
+    local next_lvl = (math.floor(Sim.clamp(cfg.armor_level, 0, 5)) + step) % 6
+    cfg.armor_level = next_lvl
+    return next_lvl
+end
+
+function Sim.cycle_engine_upgrade(cfg: OppressorConfig, delta: number?): number
+    local step = if delta ~= nil and delta < 0 then -1 else 1
+    local next_lvl = (math.floor(Sim.clamp(cfg.engine_upgrade, 0, 4)) + step) % 5
+    cfg.engine_upgrade = next_lvl
+    return next_lvl
+end
+
+function Sim.cycle_smoke_color(cfg: OppressorConfig, delta: number?): ColorPresetDef
+    local next_def = cycle_in_list(Sim.SMOKE_COLORS, cfg.smoke_color, delta)
+    cfg.smoke_color = next_def.id
+    return next_def
+end
+
+function Sim.cycle_headlight_color(cfg: OppressorConfig, delta: number?): ColorPresetDef
+    local next_def = cycle_in_list(Sim.HEADLIGHT_COLORS, cfg.headlight_color, delta)
+    cfg.headlight_color = next_def.id
     return next_def
 end
 
@@ -500,6 +839,13 @@ function Sim.clone_defaults(): OppressorConfig
         fallback_model = d.fallback_model,
         use_custom_shell = d.use_custom_shell,
         paint_color = d.paint_color,
+        wing_color = d.wing_color,
+        livery = d.livery,
+        armor_level = d.armor_level,
+        engine_upgrade = d.engine_upgrade,
+        smoke_color = d.smoke_color,
+        headlight_color = d.headlight_color,
+        wing_tuck_speed = d.wing_tuck_speed,
         animated_wings = d.animated_wings,
         invert_pitch = d.invert_pitch,
         thruster_lights = d.thruster_lights,
@@ -554,7 +900,10 @@ function Sim.sanitize_config(raw: { [string]: any }?): OppressorConfig
         cfg.infinite_missiles = raw.infinite_missiles
     end
     if type(raw.countermeasure_mode) == "string" then
-        if raw.countermeasure_mode == "CHAFF" or raw.countermeasure_mode == "FLARES" then
+        if raw.countermeasure_mode == "CHAFF"
+            or raw.countermeasure_mode == "FLARES"
+            or raw.countermeasure_mode == "SMOKE"
+            or raw.countermeasure_mode == "NONE" then
             cfg.countermeasure_mode = raw.countermeasure_mode :: CountermeasureMode
         end
     end
@@ -566,6 +915,27 @@ function Sim.sanitize_config(raw: { [string]: any }?): OppressorConfig
     end
     if is_valid_paint(raw.paint_color) then
         cfg.paint_color = raw.paint_color :: string
+    end
+    if raw.wing_color == "match" or is_valid_paint(raw.wing_color) then
+        cfg.wing_color = raw.wing_color :: string
+    end
+    if is_valid_in_list(Sim.LIVERIES :: { { id: string } }, raw.livery) then
+        cfg.livery = raw.livery :: string
+    end
+    if type(raw.armor_level) == "number" then
+        cfg.armor_level = math.floor(Sim.clamp(raw.armor_level, 0, 5))
+    end
+    if type(raw.engine_upgrade) == "number" then
+        cfg.engine_upgrade = math.floor(Sim.clamp(raw.engine_upgrade, 0, 4))
+    end
+    if is_valid_in_list(Sim.SMOKE_COLORS :: { { id: string } }, raw.smoke_color) then
+        cfg.smoke_color = raw.smoke_color :: string
+    end
+    if is_valid_in_list(Sim.HEADLIGHT_COLORS :: { { id: string } }, raw.headlight_color) then
+        cfg.headlight_color = raw.headlight_color :: string
+    end
+    if type(raw.wing_tuck_speed) == "boolean" then
+        cfg.wing_tuck_speed = raw.wing_tuck_speed
     end
     if type(raw.animated_wings) == "boolean" then
         cfg.animated_wings = raw.animated_wings
@@ -641,6 +1011,9 @@ function Sim.new_state(cfg: OppressorConfig): OppressorState
         mg_barrel_toggle = false,
         missile_pod_toggle = false,
         jet_heat = 0.0,
+        hover_bob_phase = 0.0,
+        smoke_active_s = 0.0,
+        smoke_cycle_idx = 0,
         total_missiles_fired = 0,
         total_boosts = 0,
     }
@@ -690,7 +1063,7 @@ local HOVER_MARGIN_M = 0.85
 local TAKEOFF_MARGIN_M = 1.65
 
 function Sim.step_speed_limit(
-    state: OppressorState, cfg: OppressorConfig, dt: number, agl: number?, boost_active: boolean
+    state: OppressorState, cfg: OppressorConfig, dt: number, agl: number?, boost_active: boolean, wing_tuck: boolean?
 ): number
     if agl ~= nil then
         if agl <= cfg.hover_height_m + HOVER_MARGIN_M then
@@ -702,7 +1075,7 @@ function Sim.step_speed_limit(
         state.airborne = true
     end
 
-    local limit = if state.inverted then cfg.max_road_mps elseif state.airborne then cfg.max_air_mps else cfg.max_road_mps
+    local limit = if state.inverted or wing_tuck == true or not state.airborne then cfg.max_road_mps else cfg.max_air_mps
     local previous = state.speed_limit_mps
     if boost_active then
         limit = cfg.max_boost_mps
@@ -782,7 +1155,11 @@ function Sim.step_flight(
         state.invert_grace_s = 0.0
     end
 
-    if input.airbrake then
+    local wing_tuck_active = cfg.wing_tuck_speed and state.airborne and not state.inverted and input.airbrake and throttle > 0.35
+    local accel_mult = Sim.engine_accel_mult(cfg)
+    state.hover_bob_phase = (state.hover_bob_phase + 2.2 * step_dt) % TWO_PI
+
+    if input.airbrake and not wing_tuck_active then
         state.wall_active = false
         state.inverted = false
         state.invert_hold_s = 0.0
@@ -976,16 +1353,16 @@ function Sim.step_flight(
     state.pitch_rad = pitch_rad
     state.roll_rad = roll_rad
 
-    if input.airbrake then
+    if input.airbrake and not wing_tuck_active then
         vx, vy = Sim.brake_horizontal(vx, vy, step_dt)
     else
         if throttle > 0.05 then
             local hover_thrust_mult = if not state.airborne then 1.18 else 1.0
-            vx += fx * throttle * cfg.flight_accel_mps2 * hover_thrust_mult * step_dt
-            vy += fy * throttle * cfg.flight_accel_mps2 * hover_thrust_mult * step_dt
+            vx += fx * throttle * cfg.flight_accel_mps2 * accel_mult * hover_thrust_mult * step_dt
+            vy += fy * throttle * cfg.flight_accel_mps2 * accel_mult * hover_thrust_mult * step_dt
         elseif throttle < -0.05 then
-            vx += fx * throttle * cfg.flight_reverse_mps2 * step_dt
-            vy += fy * throttle * cfg.flight_reverse_mps2 * step_dt
+            vx += fx * throttle * cfg.flight_reverse_mps2 * accel_mult * step_dt
+            vy += fy * throttle * cfg.flight_reverse_mps2 * accel_mult * step_dt
         elseif gentle_reverse then
             local v_fwd = (vx * fx + vy * fy) * math.exp(-0.95 * step_dt)
             local v_lat = (vx * rx + vy * ry) * math.exp(-4.0 * step_dt)
@@ -1046,11 +1423,11 @@ function Sim.step_flight(
         vy = Sim.lerp(vy, aligned_vy, carve)
     end
 
-    local limit = Sim.step_speed_limit(state, cfg, step_dt, measured_agl, boost_active)
+    local limit = Sim.step_speed_limit(state, cfg, step_dt, measured_agl, boost_active, wing_tuck_active)
     if state.inverted then
         state.airborne = true
     end
-    if input.airbrake then
+    if input.airbrake or wing_tuck_active then
         state.wings_deployed = false
     elseif state.airborne or state.inverted then
         state.wings_deployed = true
@@ -1064,7 +1441,13 @@ function Sim.step_flight(
     vx, vy = Sim.cap_horizontal_speed(vx, vy, limit)
 
     -- Altitude & vertical control
-    if input.airbrake then
+    if wing_tuck_active then
+        vz = Sim.lerp(vz, -0.8, Sim.clamp(5.0 * step_dt, 0.0, 1.0))
+        if measured_agl ~= nil then
+            local hover_vz = Sim.clamp((cfg.hover_height_m - measured_agl) * 3.0, -8.0, 4.0)
+            vz = math.max(vz, hover_vz)
+        end
+    elseif input.airbrake then
         -- Handbrake strictly brakes & descends toward hover cushion; never ascends.
         vz = Sim.lerp(vz, -11.0, Sim.clamp(7.0 * step_dt, 0.0, 1.0))
         if measured_agl ~= nil then
@@ -1091,8 +1474,9 @@ function Sim.step_flight(
             vz = math.max(vz, hover_floor)
         end
     elseif pose.ground_z ~= nil and agl < cfg.hover_height_m + HOVER_MARGIN_M then
-        -- Ground-effect hover cushion
-        local height_err = cfg.hover_height_m - agl
+        -- Ground-effect hover cushion with subtle idle bob
+        local idle_bob = if math.abs(throttle) <= 0.05 then 0.025 * math.sin(state.hover_bob_phase) else 0.0
+        local height_err = (cfg.hover_height_m + idle_bob) - agl
         local spring_acc = height_err * cfg.hover_spring - vz * cfg.hover_damping
         vz = Sim.clamp(vz + spring_acc * step_dt, -8.0, 12.0)
     else
@@ -1268,6 +1652,10 @@ end
 function Sim.cycle_countermeasure(cfg: OppressorConfig): CountermeasureMode
     if cfg.countermeasure_mode == "FLARES" then
         cfg.countermeasure_mode = "CHAFF"
+    elseif cfg.countermeasure_mode == "CHAFF" then
+        cfg.countermeasure_mode = "SMOKE"
+    elseif cfg.countermeasure_mode == "SMOKE" then
+        cfg.countermeasure_mode = "NONE"
     else
         cfg.countermeasure_mode = "FLARES"
     end
@@ -1553,10 +1941,18 @@ function Sim.reload_countermeasures(state: OppressorState, cfg: OppressorConfig)
 end
 
 function Sim.deploy_countermeasure(state: OppressorState, cfg: OppressorConfig): (boolean, CountermeasureMode?)
+    if cfg.countermeasure_mode == "NONE" then
+        return false, nil
+    end
     if state.cm_cooldown_s > 0.0 or state.cm_ammo <= 0 then
         return false, nil
     end
     state.cm_ammo -= 1
+    if cfg.countermeasure_mode == "SMOKE" then
+        state.cm_cooldown_s = 1.5
+        state.smoke_active_s = 6.0
+        return true, "SMOKE"
+    end
     state.cm_cooldown_s = cfg.cm_cooldown_s
     if cfg.countermeasure_mode == "CHAFF" then
         state.chaff_active_s = cfg.chaff_duration_s
@@ -1575,7 +1971,23 @@ function Sim.spawn_countermeasure_fx(
     local fnx, fny, fnz = Sim.vec3_normalize(forward.x, forward.y, forward.z)
     local rnx, rny, rnz = Sim.vec3_normalize(right.x, right.y, right.z)
 
-    if mode == "FLARES" then
+    if mode == "SMOKE" then
+        for idx, side in ipairs({ -0.35, 0.35 }) do
+            table.insert(state.cm_fx, {
+                kind = "SMOKE",
+                x = origin.x - fnx * 1.4 + rnx * side,
+                y = origin.y - fny * 1.4 + rny * side,
+                z = origin.z - fnz * 1.4 + rnz * side + 0.15,
+                vx = bike_vel.x * 0.25 - fnx * 5.0 + rnx * (side * 1.8),
+                vy = bike_vel.y * 0.25 - fny * 5.0 + rny * (side * 1.8),
+                vz = 0.65,
+                age_s = 0.0,
+                max_age_s = 2.6,
+                puff_accum_s = 0.0,
+                seed = idx * 3.1,
+            })
+        end
+    elseif mode == "FLARES" then
         for idx, side in ipairs({ -1.0, 1.0 }) do
             table.insert(state.cm_fx, {
                 kind = "FLARES",
@@ -1657,6 +2069,21 @@ function Sim.step_countermeasure_fx(state: OppressorState, dt: number): { Counte
                 fx.puff_accum_s = 0.0
                 table.insert(puffs, { kind = "FLARES", x = fx.x, y = fx.y, z = fx.z })
             end
+        elseif fx.kind == "SMOKE" then
+            local drag = math.exp(-1.6 * step_dt)
+            fx.vx *= drag
+            fx.vy *= drag
+            fx.vz = fx.vz * drag + 0.45 * step_dt
+            fx.x += fx.vx * step_dt
+            fx.y += fx.vy * step_dt
+            fx.z += fx.vz * step_dt
+
+            fx.puff_accum_s += step_dt
+            if fx.puff_accum_s >= 0.22 then
+                fx.puff_accum_s = 0.0
+                state.smoke_cycle_idx += 1
+                table.insert(puffs, { kind = "SMOKE", x = fx.x, y = fx.y, z = fx.z })
+            end
         else
             local drag = math.exp(-2.8 * step_dt)
             fx.vx *= drag
@@ -1690,6 +2117,9 @@ function Sim.step_timers(state: OppressorState, dt: number)
     end
     if state.chaff_active_s > 0.0 then
         state.chaff_active_s = math.max(0.0, state.chaff_active_s - step_dt)
+    end
+    if state.smoke_active_s > 0.0 then
+        state.smoke_active_s = math.max(0.0, state.smoke_active_s - step_dt)
     end
 end
 
@@ -1974,18 +2404,28 @@ function Sim.build_wheel_slots(tab: WheelTab, cfg: OppressorConfig, state: Oppre
         else string.format("%d / %d", state.missiles_ammo, cfg.max_missiles)
 
     if tab == "ITEMS" then
+        local cm_label = if cfg.countermeasure_mode == "CHAFF"
+            then "DEPLOY CHAFF"
+            elseif cfg.countermeasure_mode == "SMOKE" then "DEPLOY SMOKE"
+            elseif cfg.countermeasure_mode == "NONE" then "CM: NONE"
+            else "DEPLOY FLARES"
+        local cm_icon = if cfg.countermeasure_mode == "CHAFF" then "icon_chaff" else "icon_flares"
         return {
             {
                 id = "DEPLOY_CM",
-                label = if cfg.countermeasure_mode == "CHAFF" then "DEPLOY CHAFF" else "DEPLOY FLARES",
+                label = cm_label,
                 sublabel = string.format("%d / %d", state.cm_ammo, cfg.max_countermeasures),
-                icon = if cfg.countermeasure_mode == "CHAFF" then "icon_chaff" else "icon_flares",
+                icon = cm_icon,
                 dx = 0.0,
                 dy = -1.0,
             },
             {
                 id = "SWAP_CM",
-                label = if cfg.countermeasure_mode == "CHAFF" then "SWITCH TO FLARES" else "SWITCH TO CHAFF",
+                label = if cfg.countermeasure_mode == "CHAFF"
+                    then "SWITCH TO SMOKE"
+                    elseif cfg.countermeasure_mode == "SMOKE" then "SWITCH TO NONE"
+                    elseif cfg.countermeasure_mode == "NONE" then "SWITCH TO FLARES"
+                    else "SWITCH TO CHAFF",
                 sublabel = "CURRENT: " .. cfg.countermeasure_mode,
                 icon = if cfg.countermeasure_mode == "CHAFF" then "icon_flares" else "icon_chaff",
                 dx = -1.0,
