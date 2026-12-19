@@ -830,7 +830,7 @@ T.test("sim 3D pitched boost, low-altitude wing deploy, dive glide, and 0.15s ho
     end
 end)
 
-T.test("sim full GTA VI paint catalog, liveries, armor/EMS upgrades, smoke/headlights & wing-tuck", function()
+T.test("sim full GTA VI paint catalog, armor/EMS upgrades, smoke/headlights & wing-tuck", function()
     local cfg = Sim.clone_defaults()
     -- 1. Catalog completeness & legacy 14 stability
     T.truthy(#Sim.PAINT_COLORS >= 66, "expected >= 66 official GTA VI paints")
@@ -840,27 +840,18 @@ T.test("sim full GTA VI paint catalog, liveries, armor/EMS upgrades, smoke/headl
     local cat_jump = Sim.cycle_paint_category(cfg, 1)
     T.equal(cat_jump.category, "Metallic")
 
-    -- 2. 6 Liveries & weapon pods
-    T.equal(#Sim.LIVERIES, 7)
-    cfg.livery = "dolla"
-    T.equal(Sim.shell_model_for_config(cfg), "oppressor2_shell_liv_dolla")
-    cfg.livery = "none"
+    -- 2. Body shell & weapon pods
     T.equal(Sim.shell_model_for_config(cfg), cat_jump.model)
     T.equal(Sim.weapon_pod_model("ALL"), "oppressor2_pod_rockets")
     T.equal(Sim.weapon_pod_model("EXPLOSIVE_CANNON"), "oppressor2_pod_cannon")
     T.equal(Sim.weapon_pod_model("STANDARD_MG"), "oppressor2_pod_mg")
 
-    -- 2b. Colored wings & upper extendable aero blades (including matching body liveries)
-    T.equal(Sim.wing_color_label("match"), "Match Body / Livery")
+    -- 2b. Colored wings & upper extendable aero blades
+    T.equal(Sim.wing_color_label("match"), "Match Body")
     T.equal(Sim.wing_color_label("red"), "Red")
-    T.equal(Sim.part_model_for_config("wing_l", cfg), Sim.part_model_for_config("wing_l", { paint_color = cfg.paint_color, wing_color = "match", livery = "none" } :: any))
-    cfg.livery = "dolla"
-    cfg.wing_color = "match"
-    T.equal(Sim.part_model_for_config("wing_l", cfg), "oppressor2_wing_l_liv_dolla")
-    T.equal(Sim.part_model_for_config("fins_r", cfg), "oppressor2_fins_r_liv_dolla")
+    T.equal(Sim.part_model_for_config("wing_l", cfg), Sim.part_model_for_config("wing_l", { paint_color = cfg.paint_color, wing_color = "match" } :: any))
     cfg.wing_color = "red"
     T.equal(Sim.part_model_for_config("wing_l", cfg), "oppressor2_wing_l_red")
-    cfg.livery = "none"
     cfg.paint_color = "matte_blue"
     cfg.wing_color = "match"
     T.equal(Sim.part_model_for_config("fins_l", cfg), "oppressor2_fins_l_matte_blue")
@@ -962,4 +953,109 @@ T.test("sim consume_missile_shot enforces cooldown, ammo, pod alternation, and i
     T.equal(sign_inf, -1.0)
     T.equal(st.missiles_ammo, 0)
     T.equal(st.total_missiles_fired, 3)
+end)
+
+T.test("sim distinct_paints, paint targets, randomize_paint_combo, and 3-page VISE Menu JSON budget", function()
+    local distinct = Sim.distinct_paints()
+    T.equal(#distinct, 33)
+
+    local seen_models: { [string]: boolean } = {}
+    local matte_started = false
+    local glossy_count = 0
+    local matte_count = 0
+    for _, p in ipairs(distinct) do
+        T.truthy(not seen_models[p.model], "duplicate model in distinct_paints: " .. p.model)
+        seen_models[p.model] = true
+        if p.category == "Matte" then
+            matte_started = true
+            matte_count += 1
+        else
+            T.truthy(not matte_started, "non-matte finish must precede matte finishes")
+            glossy_count += 1
+        end
+    end
+    T.equal(glossy_count, 25)
+    T.equal(matte_count, 8)
+
+    T.equal(Sim.cycle_paint_target("BOTH"), "BODY")
+    T.equal(Sim.cycle_paint_target("BODY"), "WINGS")
+    T.equal(Sim.cycle_paint_target("WINGS"), "BOTH")
+    T.equal(Sim.paint_target_label("BOTH"), "Body + Wings")
+    T.equal(Sim.paint_target_label("BODY"), "Body Only")
+    T.equal(Sim.paint_target_label("WINGS"), "Wings & Blades")
+
+    local cfg = Sim.clone_defaults()
+    cfg.paint_color = "black"
+    cfg.wing_color = "match"
+
+    Sim.apply_paint_selection(cfg, "matte_red", "WINGS")
+    T.equal(cfg.paint_color, "black")
+    T.equal(cfg.wing_color, "matte_red")
+
+    Sim.apply_paint_selection(cfg, "gold", "BODY")
+    T.equal(cfg.paint_color, "gold")
+    T.equal(cfg.wing_color, "matte_red")
+
+    Sim.apply_paint_selection(cfg, "blue", "BOTH")
+    T.equal(cfg.paint_color, "blue")
+    T.equal(cfg.wing_color, "match")
+
+    local r_body, r_wing = Sim.randomize_paint_combo(cfg, 42)
+    T.truthy(r_body.model ~= r_wing.model, "randomized body and wing finishes must differ")
+    T.equal(cfg.paint_color, r_body.id)
+    T.equal(cfg.wing_color, r_wing.id)
+
+    local main_items: { Sim.MenuItemDef } = {}
+    for i = 1, 24 do
+        table.insert(main_items, {
+            id = "main_" .. tostring(i),
+            label = "Main Action " .. tostring(i),
+            description = "Main menu item description.",
+            kind = if i % 2 == 0 then "toggle" else "action",
+            value = if i % 2 == 0 then false else nil,
+        })
+    end
+    local paint_items: { Sim.MenuItemDef } = {
+        { id = "paint_target", label = "Target: Body + Wings (Black / Match)", description = "Cycle target.", kind = "action" },
+        { id = "paint_match_wings", label = "[*] Match Wings & Blades to Body", description = "Match wings.", kind = "action" },
+        { id = "paint_random", label = "Randomize Color Combo (Body + Wings)", description = "Randomize.", kind = "action" },
+    }
+    for _, p in ipairs(distinct) do
+        local tag = if p.category == "Matte" then "Matte" else "Glossy"
+        table.insert(paint_items, {
+            id = "set_paint_" .. p.id,
+            label = p.label .. " [" .. tag .. "]",
+            description = "Apply to Body + Wings.",
+            kind = "action",
+        })
+    end
+    local workshop_items: { Sim.MenuItemDef } = {}
+    for _, lo in ipairs(Sim.WEAPON_LOADOUTS) do
+        table.insert(workshop_items, { id = "set_wpn_" .. lo, label = "Weapons: " .. lo, description = "Switch loadout.", kind = "action" })
+    end
+    for _, cm in ipairs({ "FLARES", "CHAFF", "SMOKE", "NONE" }) do
+        table.insert(workshop_items, { id = "set_cm_" .. cm, label = "CM: " .. cm, description = "Select CM.", kind = "action" })
+    end
+    for _, id in ipairs({ "armor", "engine", "smoke_color", "headlights", "reload" }) do
+        table.insert(workshop_items, { id = id, label = "Cycle " .. id, description = "Cycle mod.", kind = "action" })
+    end
+
+    local json = Sim.encode_vise_menus_json({
+        { id = "oppressor_mk2", title = "Oppressor Mk II", description = "Spawn, flight, weapons, HUD & audio settings", items = main_items },
+        { id = "oppressor_mk2_paint", title = "Oppressor: Paint & Colors", description = "33 distinct glossy & matte finishes", items = paint_items },
+        { id = "oppressor_mk2_workshop", title = "Oppressor: Workshop & Mods", description = "Weapons, countermeasures & upgrades", items = workshop_items },
+    })
+
+    T.truthy(string.find(json, '"id":"oppressor_mk2"', 1, true) ~= nil)
+    T.truthy(string.find(json, '"id":"oppressor_mk2_paint"', 1, true) ~= nil)
+    T.truthy(string.find(json, '"id":"oppressor_mk2_workshop"', 1, true) ~= nil)
+    T.truthy(#json < 24576, "3-page menu JSON must stay well below 32 KiB limit (got " .. tostring(#json) .. ")")
+
+    -- Approximate node budget matching vise-luau's parse_json (root + menus array + 5 per page + 5 per action + 6 per toggle)
+    local approx_nodes = 2 + 3 * 5
+    for _, it in ipairs(main_items) do
+        approx_nodes += if it.kind == "toggle" then 6 else 5
+    end
+    approx_nodes += #paint_items * 5 + #workshop_items * 5
+    T.truthy(approx_nodes < 700, "3-page menu JSON nodes must stay well below 1024 cap (got " .. tostring(approx_nodes) .. ")")
 end)

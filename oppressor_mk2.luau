@@ -147,7 +147,6 @@ local function load_config(): Sim.OppressorConfig
         use_custom_shell = vise.storage.get("use_custom_shell"),
         paint_color = vise.storage.get("paint_color"),
         wing_color = vise.storage.get("wing_color"),
-        livery = vise.storage.get("livery"),
         armor_level = vise.storage.get("armor_level"),
         engine_upgrade = vise.storage.get("engine_upgrade"),
         smoke_color = vise.storage.get("smoke_color"),
@@ -188,7 +187,6 @@ local function save_config(cfg: Sim.OppressorConfig)
     vise.storage.set("use_custom_shell", cfg.use_custom_shell)
     vise.storage.set("paint_color", cfg.paint_color)
     vise.storage.set("wing_color", cfg.wing_color)
-    vise.storage.set("livery", cfg.livery)
     vise.storage.set("armor_level", cfg.armor_level)
     vise.storage.set("engine_upgrade", cfg.engine_upgrade)
     vise.storage.set("smoke_color", cfg.smoke_color)
@@ -449,12 +447,19 @@ local pending_cycle_loadout = false
 local pending_cycle_paint_delta = 0
 local pending_cycle_paint_cat_delta = 0
 local pending_cycle_wing_color_delta = 0
-local pending_cycle_livery_delta = 0
 local pending_cycle_armor_delta = 0
 local pending_cycle_engine_delta = 0
 local pending_cycle_headlight_delta = 0
 local pending_cycle_smoke_delta = 0
 local pending_set_paint_id: string? = nil
+local workshop_req = {
+    apply_paint_id = nil :: string?,
+    apply_paint_target = "BOTH" :: Sim.PaintTarget,
+    set_wing_color_id = nil :: string?,
+    set_loadout = nil :: Sim.WeaponLoadout?,
+    set_cm_mode = nil :: Sim.CountermeasureMode?,
+    randomize_paint = false,
+}
 local pending_swap_paint = false
 local pending_fire = false
 local pending_cm = false
@@ -498,6 +503,12 @@ local tab_hold_s = 0.0
 local toast_timer_s = 0.0
 
 local MENU_ID = "oppressor_mk2"
+local menu_ui = {
+    paint_id = "oppressor_mk2_paint",
+    workshop_id = "oppressor_mk2_workshop",
+    paint_target = "BOTH" :: Sim.PaintTarget,
+    random_counter = 1,
+}
 local menu_last_raw: string? = if type(vise.menu) == "table" then vise.menu.poll_cmd() else nil
 local menu_last_session: string? = nil
 local menu_last_seq = 0
@@ -2901,11 +2912,14 @@ vise.events.on("oppressor_mk2:set_paint", function(payload: any)
     if type(payload) == "string" then
         pending_set_paint_id = payload
     elseif type(payload) == "table" and type(payload.id) == "string" then
-        pending_set_paint_id = payload.id
+        local tgt = payload.target
+        if tgt == "BOTH" or tgt == "BODY" or tgt == "WINGS" then
+            workshop_req.apply_paint_id = payload.id
+            workshop_req.apply_paint_target = tgt
+        else
+            pending_set_paint_id = payload.id
+        end
     end
-end)
-vise.events.on("oppressor_mk2:cycle_livery", function()
-    pending_cycle_livery_delta = 1
 end)
 vise.events.on("oppressor_mk2:cycle_armor", function()
     pending_cycle_armor_delta = 1
@@ -2945,29 +2959,21 @@ vise.events.on("vise.mods.restore_all", function()
 end)
 
 local function build_vise_menu_json(): string
+    local function clamp_menu_label(text: string): string
+        if #text <= 80 then
+            return text
+        end
+        return string.sub(text, 1, 77) .. "..."
+    end
+
     local paint_def = Sim.paint_def(cfg.paint_color)
-    local liv_def = Sim.livery_def(cfg.livery)
-    local armor_lbl = Sim.ARMOR_LABELS[math.floor(Sim.clamp(cfg.armor_level, 0, 5))] or "Stock Armor (0%)"
-    local eng_lbl = Sim.ENGINE_LABELS[math.floor(Sim.clamp(cfg.engine_upgrade, 0, 4))] or "Stock Engine (1.00x)"
-    local smoke_def = Sim.smoke_def(cfg.smoke_color)
-    local hl_def = Sim.headlight_def(cfg.headlight_color)
     local aim_label = if state.weapon_mode == "HOMING" then "AUTO-LOCK (HOMING)" else state.weapon_mode
-    local items: { Sim.MenuItemDef } = {
+    local main_items: { Sim.MenuItemDef } = {
         { id = "spawn", label = "Spawn Oppressor Mk II (End)", description = "Spawn and mount Oppressor Mk II nearby.", kind = "action" },
         { id = "recall", label = "Recall Oppressor (MC)", description = "Teleport your parked Oppressor Mk II nearby (or spawn if none).", kind = "action" },
         { id = "convert", label = "Convert / Revert Bike (F6)", description = "Convert current motorcycle or restore it to stock.", kind = "action" },
-        { id = "paint_next", label = "Paint (" .. (paint_def.category or "Classic") .. "): " .. paint_def.label .. " (Next)", description = "Cycle official GTA VI vehicle paints live (75 finishes).", kind = "action" },
-        { id = "paint_prev", label = "Paint: Previous Color", description = "Step backward through the 75 Oppressor paints.", kind = "action" },
-        { id = "paint_category", label = "Paint Category: " .. (paint_def.category or "Classic"), description = "Jump between Classic, Metallic, Matte, Metals, and Anodized finishes.", kind = "action" },
-        { id = "wing_color", label = "Blade / Wing Color: " .. Sim.wing_color_label(cfg.wing_color), description = "Color lower wings and extendable upper aero blades independently or match body paint.", kind = "action" },
-        { id = "livery", label = "Livery: " .. liv_def.label, description = "Cycle 3D liveries (None, Dolla Dolla $100 bills, Blue Tartan, Shark, Splatter, Camo, Racing).", kind = "action" },
-        { id = "armor", label = "Armor: " .. armor_lbl, description = "Cycle Terrorbyte armor plating reinforcement (0-100%).", kind = "action" },
-        { id = "engine", label = "Engine: " .. eng_lbl, description = "Cycle EMS engine tuning (1.00x-1.20x thrust + visible supercharger).", kind = "action" },
-        { id = "weapons", label = "Weapons: " .. cfg.weapon_loadout, description = "Terrorbyte weapon workshop preset + swappable nose pods.", kind = "action" },
+        { id = "paint_next", label = clamp_menu_label("Quick Paint: " .. paint_def.label .. " (Next)"), description = "Open Oppressor: Paint & Colors for full 33-finish picker.", kind = "action" },
         { id = "aim_mode", label = "Aim: " .. aim_label, description = "Toggle homing auto-lock vs free-aim / switch weapon mode.", kind = "action" },
-        { id = "cm_mode", label = "Countermeasures: " .. cfg.countermeasure_mode, description = "Switch FLARES / CHAFF / SMOKE / NONE.", kind = "action" },
-        { id = "smoke_color", label = "Smoke Trail: " .. smoke_def.label, description = "Cycle countermeasure smoke color (11 GTA Online colors + Patriot).", kind = "action" },
-        { id = "headlights", label = "Headlights: " .. hl_def.label, description = "Cycle Stock / Xenon / 12 Arena War colored headlights.", kind = "action" },
         { id = "reload", label = "Reload Missiles (R)", description = "Refill the 20-missile magazine.", kind = "action" },
         { id = "wing_tuck_speed", label = "Wing-Tuck 208.7 km/h Air Speed", description = "Hold brake + throttle while airborne to tuck wings and fly at 208.7 km/h.", kind = "toggle", value = cfg.wing_tuck_speed },
         { id = "hover_sink", label = string.format("Mid-Air Hover Sink: %.2f m/s", cfg.air_sink_mps), description = "Cycle slow descent speed when hovering high in mid-air.", kind = "action" },
@@ -2988,7 +2994,94 @@ local function build_vise_menu_json(): string
         { id = "fallback_model", label = "Donor Bike: " .. cfg.fallback_model, description = "Cycle base donor motorcycle used on spawn.", kind = "action" },
         { id = "restore_all", label = "Restore All Bikes", description = "Remove Oppressor conversions and restore stock physics.", kind = "action" },
     }
-    return Sim.encode_vise_menu_json(MENU_ID, "Oppressor Mk II", "Terrorbyte Workshop, paints, liveries, weapons & flight settings", items)
+
+    local wing_short = if cfg.wing_color == "match" or cfg.wing_color == "" then "Match" else Sim.paint_def(cfg.wing_color).label
+    local target_label = Sim.paint_target_label(menu_ui.paint_target)
+    local paint_items: { Sim.MenuItemDef } = {
+        {
+            id = "paint_target",
+            label = clamp_menu_label("Target: " .. target_label .. " (" .. paint_def.label .. " / " .. wing_short .. ")"),
+            description = "Cycle Body + Wings, Body Only, or Wings & Blades.",
+            kind = "action",
+        },
+        {
+            id = "paint_match_wings",
+            label = (if cfg.wing_color == "match" or cfg.wing_color == "" then "[*] " else "") .. "Match Wings & Blades to Body",
+            description = "Sync lower wings and upper blades with body paint.",
+            kind = "action",
+        },
+        {
+            id = "paint_random",
+            label = "Randomize Color Combo (Body + Wings)",
+            description = "Pick two distinct finishes for body and wings.",
+            kind = "action",
+        },
+    }
+    local active_wing_model = if cfg.wing_color == "match" or cfg.wing_color == ""
+        then paint_def.model
+        else Sim.paint_def(cfg.wing_color).model
+    local apply_desc = "Apply to " .. target_label .. "."
+    for _, p in ipairs(Sim.distinct_paints()) do
+        local is_active = if menu_ui.paint_target == "WINGS"
+            then active_wing_model == p.model
+            else paint_def.model == p.model
+        local finish_tag = if p.category == "Matte" then "Matte" else "Glossy"
+        table.insert(paint_items, {
+            id = "set_paint_" .. p.id,
+            label = clamp_menu_label((if is_active then "[*] " else "") .. p.label .. " [" .. finish_tag .. "]"),
+            description = apply_desc,
+            kind = "action",
+        })
+    end
+
+    local armor_lbl = Sim.ARMOR_LABELS[math.floor(Sim.clamp(cfg.armor_level, 0, 5))] or "Stock Armor (0%)"
+    local eng_lbl = Sim.ENGINE_LABELS[math.floor(Sim.clamp(cfg.engine_upgrade, 0, 4))] or "Stock Engine (1.00x)"
+    local smoke_def = Sim.smoke_def(cfg.smoke_color)
+    local hl_def = Sim.headlight_def(cfg.headlight_color)
+    local workshop_items: { Sim.MenuItemDef } = {}
+    for _, lo in ipairs(Sim.WEAPON_LOADOUTS) do
+        table.insert(workshop_items, {
+            id = "set_wpn_" .. lo,
+            label = clamp_menu_label((if cfg.weapon_loadout == lo then "[*] " else "") .. "Weapons: " .. lo),
+            description = "Switch nose pod and weapon loadout.",
+            kind = "action",
+        })
+    end
+    local cm_modes: { Sim.CountermeasureMode } = { "FLARES", "CHAFF", "SMOKE", "NONE" }
+    for _, cm in ipairs(cm_modes) do
+        table.insert(workshop_items, {
+            id = "set_cm_" .. cm,
+            label = (if cfg.countermeasure_mode == cm then "[*] " else "") .. "CM: " .. cm,
+            description = "Select countermeasure mode.",
+            kind = "action",
+        })
+    end
+    table.insert(workshop_items, { id = "armor", label = "Armor: " .. armor_lbl, description = "Cycle armor reinforcement (0-100%).", kind = "action" })
+    table.insert(workshop_items, { id = "engine", label = "Engine: " .. eng_lbl, description = "Cycle EMS tune (1.00x-1.20x thrust).", kind = "action" })
+    table.insert(workshop_items, { id = "smoke_color", label = "Smoke Trail: " .. smoke_def.label, description = "Cycle smoke color (11 options).", kind = "action" })
+    table.insert(workshop_items, { id = "headlights", label = "Headlights: " .. hl_def.label, description = "Cycle Stock / Xenon / Arena colors.", kind = "action" })
+    table.insert(workshop_items, { id = "reload", label = "Reload Missiles (R)", description = "Refill missiles and countermeasures.", kind = "action" })
+
+    return Sim.encode_vise_menus_json({
+        {
+            id = MENU_ID,
+            title = "Oppressor Mk II",
+            description = "Spawn, flight, weapons, HUD & audio settings",
+            items = main_items,
+        },
+        {
+            id = menu_ui.paint_id,
+            title = "Oppressor: Paint & Colors",
+            description = "33 distinct glossy & matte finishes for body, wings & blades",
+            items = paint_items,
+        },
+        {
+            id = menu_ui.workshop_id,
+            title = "Oppressor: Workshop & Mods",
+            description = "Weapons, countermeasures, armor, engine & lights",
+            items = workshop_items,
+        },
+    })
 end
 
 local function sync_vise_menu(force: boolean)
@@ -3026,11 +3119,17 @@ local MENU_ACTION_HANDLERS: { [string]: () -> () } = {
     spawn = function() pending_trigger_spawn = true end,
     recall = function() pending_trigger_recall = true end,
     convert = function() pending_convert_toggle = true end,
+    paint_target = function()
+        menu_ui.paint_target = Sim.cycle_paint_target(menu_ui.paint_target)
+        ui_status_text = "Paint Target: " .. Sim.paint_target_label(menu_ui.paint_target)
+        menu_dirty = true
+    end,
+    paint_match_wings = function() workshop_req.set_wing_color_id = "match" end,
+    paint_random = function() workshop_req.randomize_paint = true end,
     paint_next = function() pending_cycle_paint_delta = 1 end,
     paint_prev = function() pending_cycle_paint_delta = -1 end,
     paint_category = function() pending_cycle_paint_cat_delta = 1 end,
     wing_color = function() pending_cycle_wing_color_delta = 1 end,
-    livery = function() pending_cycle_livery_delta = 1 end,
     armor = function() pending_cycle_armor_delta = 1 end,
     engine = function() pending_cycle_engine_delta = 1 end,
     smoke_color = function() pending_cycle_smoke_delta = 1 end,
@@ -3091,7 +3190,7 @@ local function poll_vise_menu()
     end
     menu_last_raw = raw
     local cmd = Sim.parse_vise_menu_cmd(raw)
-    if cmd == nil or cmd.menu_id ~= MENU_ID then
+    if cmd == nil or (cmd.menu_id ~= MENU_ID and cmd.menu_id ~= menu_ui.paint_id and cmd.menu_id ~= menu_ui.workshop_id) then
         return
     end
     if cmd.session == menu_last_session and cmd.seq <= menu_last_seq then
@@ -3111,6 +3210,25 @@ local function poll_vise_menu()
     local handler = MENU_ACTION_HANDLERS[cmd.item_id]
     if handler ~= nil then
         handler()
+        return
+    end
+
+    if string.sub(cmd.item_id, 1, 10) == "set_paint_" then
+        workshop_req.apply_paint_id = string.sub(cmd.item_id, 11)
+        workshop_req.apply_paint_target = menu_ui.paint_target
+    elseif string.sub(cmd.item_id, 1, 8) == "set_wpn_" then
+        local raw_lo = string.sub(cmd.item_id, 9)
+        for _, lo in ipairs(Sim.WEAPON_LOADOUTS) do
+            if lo == raw_lo then
+                workshop_req.set_loadout = lo
+                break
+            end
+        end
+    elseif string.sub(cmd.item_id, 1, 7) == "set_cm_" then
+        local raw_cm = string.sub(cmd.item_id, 8)
+        if raw_cm == "FLARES" or raw_cm == "CHAFF" or raw_cm == "SMOKE" or raw_cm == "NONE" then
+            workshop_req.set_cm_mode = raw_cm
+        end
     end
 end
 
@@ -3195,6 +3313,51 @@ local function process_pending_workshop_actions()
         apply_workshop_change("Paint: " .. pdef.label, "paint_change", pdef.id, true)
     end
 
+    if workshop_req.apply_paint_id ~= nil then
+        local pid = workshop_req.apply_paint_id
+        local target = workshop_req.apply_paint_target
+        workshop_req.apply_paint_id = nil
+        local pdef = Sim.apply_paint_selection(cfg, pid, target)
+        local include_body = target ~= "WINGS"
+        local action_name = if include_body then "paint_change" else "wing_color_change"
+        local status = "Paint (" .. Sim.paint_target_label(target) .. "): " .. pdef.label
+        apply_workshop_change(status, action_name, pdef.id, include_body)
+    end
+
+    if workshop_req.set_wing_color_id ~= nil then
+        local wid = workshop_req.set_wing_color_id
+        workshop_req.set_wing_color_id = nil
+        cfg.wing_color = wid
+        apply_workshop_change("Wing Color: " .. Sim.wing_color_label(wid), "wing_color_change", wid, false)
+    end
+
+    if workshop_req.set_loadout ~= nil then
+        local lo = workshop_req.set_loadout
+        workshop_req.set_loadout = nil
+        cfg.weapon_loadout = lo
+        local active_w = Sim.apply_weapon_loadout(state, cfg)
+        apply_workshop_change("Loadout: " .. lo .. " (" .. active_w .. ")", "loadout_cycle", lo, false)
+    end
+
+    if workshop_req.set_cm_mode ~= nil then
+        local cm = workshop_req.set_cm_mode
+        workshop_req.set_cm_mode = nil
+        cfg.countermeasure_mode = cm
+        save_config(cfg)
+        menu_dirty = true
+        ui_status_text = "Countermeasures: " .. cm
+        trigger_custom_toast("CM: " .. cm, string.format("READY (%d/%d)", state.cm_ammo, cfg.max_countermeasures), if cm == "CHAFF" then "icon_chaff" else "icon_flares")
+        emit_action("cm_mode", cm)
+    end
+
+    if workshop_req.randomize_paint then
+        workshop_req.randomize_paint = false
+        menu_ui.random_counter += 1
+        local seed = math.floor(state.hover_bob_phase * 100.0) + menu_ui.random_counter * 17
+        local body, wing = Sim.randomize_paint_combo(cfg, seed)
+        apply_workshop_change("Paint: " .. body.label .. " / " .. wing.label, "paint_change", body.id, true)
+    end
+
     if pending_cycle_paint_cat_delta ~= 0 then
         local d = pending_cycle_paint_cat_delta
         pending_cycle_paint_cat_delta = 0
@@ -3214,13 +3377,6 @@ local function process_pending_workshop_actions()
         pending_cycle_wing_color_delta = 0
         local next_wing = Sim.cycle_wing_color(cfg, delta)
         apply_workshop_change("Wing Color: " .. next_wing.label, "wing_color_change", next_wing.id, false)
-    end
-
-    if pending_cycle_livery_delta ~= 0 then
-        local d = pending_cycle_livery_delta
-        pending_cycle_livery_delta = 0
-        local liv = Sim.cycle_livery(cfg, d)
-        apply_workshop_change("Livery: " .. liv.label, "livery_change", liv.id, true)
     end
 
     if pending_cycle_armor_delta ~= 0 then
@@ -4147,9 +4303,13 @@ local function render_menu_workshop()
     vise.ui.same_line()
     if vise.ui.button("Next >") then pending_cycle_paint_delta = 1 end
 
-    local liv_def = Sim.livery_def(cfg.livery)
+    if vise.ui.button("Target: " .. Sim.paint_target_label(menu_ui.paint_target)) then
+        menu_ui.paint_target = Sim.cycle_paint_target(menu_ui.paint_target)
+        menu_dirty = true
+    end
+    vise.ui.same_line()
+    if vise.ui.button("Randomize Colors") then workshop_req.randomize_paint = true end
     if vise.ui.button("Wing / Blade Color: " .. Sim.wing_color_label(cfg.wing_color)) then pending_cycle_wing_color_delta = 1 end
-    if vise.ui.button("Livery: " .. liv_def.label) then pending_cycle_livery_delta = 1 end
 
     local armor_lbl = Sim.ARMOR_LABELS[math.floor(Sim.clamp(cfg.armor_level, 0, 5))] or "Stock Armor (0%)"
     if vise.ui.button("Armor: " .. armor_lbl) then pending_cycle_armor_delta = 1 end

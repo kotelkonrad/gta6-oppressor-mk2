@@ -28,12 +28,6 @@ export type PaintColorDef = {
     category: string?,
 }
 
-export type LiveryDef = {
-    id: string,
-    label: string,
-    model: string?,
-}
-
 export type ColorPresetDef = {
     id: string,
     label: string,
@@ -49,12 +43,21 @@ export type WingPose = {
     fins_r_dx: number,
 }
 
+export type PaintTarget = "BOTH" | "BODY" | "WINGS"
+
 export type MenuItemDef = {
     id: string,
     label: string,
     description: string,
     kind: "action" | "toggle",
     value: boolean?,
+}
+
+export type MenuPageDef = {
+    id: string,
+    title: string,
+    description: string,
+    items: { MenuItemDef },
 }
 
 export type MenuCommand = {
@@ -119,7 +122,6 @@ export type OppressorConfig = {
     use_custom_shell: boolean,
     paint_color: string,
     wing_color: string,
-    livery: string,
     armor_level: number,
     engine_upgrade: number,
     smoke_color: string,
@@ -365,16 +367,6 @@ Sim.PAINT_COLORS = {
     { id = "anodized_purple", label = "Anodized Purple", model = "oppressor2_shell_purple", category = "Anodized" },
 } :: { PaintColorDef }
 
-Sim.LIVERIES = {
-    { id = "none", label = "None", model = nil },
-    { id = "dolla", label = "Dolla Dolla ($100)", model = "oppressor2_shell_liv_dolla" },
-    { id = "tartan", label = "Blue Tartan", model = "oppressor2_shell_liv_tartan" },
-    { id = "shark", label = "Naval Shark Teeth", model = "oppressor2_shell_liv_shark" },
-    { id = "splatter", label = "Urban Splatter", model = "oppressor2_shell_liv_splatter" },
-    { id = "camo", label = "Digital Camo", model = "oppressor2_shell_liv_camo" },
-    { id = "racing", label = "Velocity Racing", model = "oppressor2_shell_liv_racing" },
-} :: { LiveryDef }
-
 Sim.ARMOR_LABELS = {
     [0] = "Stock Armor (0%)",
     [1] = "Armor Upgrade 20%",
@@ -465,7 +457,6 @@ Sim.DEFAULTS = {
     use_custom_shell = true,
     paint_color = "black",
     wing_color = "match",
-    livery = "none",
     armor_level = 0,
     engine_upgrade = 0,
     smoke_color = "white",
@@ -621,15 +612,6 @@ function Sim.paint_def(paint_id: string): PaintColorDef
     return Sim.PAINT_COLORS[1]
 end
 
-function Sim.livery_def(livery_id: string): LiveryDef
-    for _, l in ipairs(Sim.LIVERIES) do
-        if l.id == livery_id then
-            return l
-        end
-    end
-    return Sim.LIVERIES[1]
-end
-
 function Sim.smoke_def(smoke_id: string): ColorPresetDef
     for _, c in ipairs(Sim.SMOKE_COLORS) do
         if c.id == smoke_id then
@@ -653,27 +635,17 @@ function Sim.shell_model_for_paint(paint_id: string): string
 end
 
 function Sim.shell_model_for_config(cfg: OppressorConfig): string
-    local liv = Sim.livery_def(cfg.livery)
-    if liv.model ~= nil then
-        return liv.model
-    end
     return Sim.shell_model_for_paint(cfg.paint_color)
 end
 
 function Sim.wing_color_label(wing_color_id: string): string
     if wing_color_id == "match" or wing_color_id == "" then
-        return "Match Body / Livery"
+        return "Match Body"
     end
     return Sim.paint_def(wing_color_id).label
 end
 
 function Sim.part_model_for_config(part_name: string, cfg: OppressorConfig): string
-    if cfg.wing_color == "match" or cfg.wing_color == "" then
-        local liv = Sim.livery_def(cfg.livery)
-        if liv.model ~= nil then
-            return "oppressor2_" .. part_name .. "_liv_" .. liv.id
-        end
-    end
     local effective_paint = if cfg.wing_color == "match" or cfg.wing_color == "" then cfg.paint_color else cfg.wing_color
     local shell_model = Sim.shell_model_for_paint(effective_paint)
     local suffix = string.sub(shell_model, #"oppressor2_shell" + 1)
@@ -716,6 +688,81 @@ function Sim.smoke_rgb(cfg: OppressorConfig, state: OppressorState?): (number, n
     end
     local d = Sim.smoke_def(cfg.smoke_color)
     return d.r, d.g, d.b
+end
+
+local distinct_paints_cache: { PaintColorDef }? = nil
+
+function Sim.distinct_paints(): { PaintColorDef }
+    if distinct_paints_cache ~= nil then
+        return distinct_paints_cache
+    end
+    local glossy: { PaintColorDef } = {}
+    local matte: { PaintColorDef } = {}
+    local seen: { [string]: boolean } = {}
+    for _, p in ipairs(Sim.PAINT_COLORS) do
+        if not seen[p.model] then
+            seen[p.model] = true
+            if p.category == "Matte" then
+                table.insert(matte, p)
+            else
+                table.insert(glossy, p)
+            end
+        end
+    end
+    local out: { PaintColorDef } = {}
+    for _, p in ipairs(glossy) do
+        table.insert(out, p)
+    end
+    for _, p in ipairs(matte) do
+        table.insert(out, p)
+    end
+    distinct_paints_cache = out
+    return out
+end
+
+function Sim.cycle_paint_target(current: PaintTarget): PaintTarget
+    if current == "BOTH" then
+        return "BODY"
+    elseif current == "BODY" then
+        return "WINGS"
+    end
+    return "BOTH"
+end
+
+function Sim.paint_target_label(target: PaintTarget): string
+    if target == "BODY" then
+        return "Body Only"
+    elseif target == "WINGS" then
+        return "Wings & Blades"
+    end
+    return "Body + Wings"
+end
+
+function Sim.apply_paint_selection(cfg: OppressorConfig, paint_id: string, target: PaintTarget): PaintColorDef
+    local pdef = Sim.paint_def(paint_id)
+    if target == "WINGS" then
+        cfg.wing_color = pdef.id
+    elseif target == "BODY" then
+        cfg.paint_color = pdef.id
+    else
+        cfg.paint_color = pdef.id
+        cfg.wing_color = "match"
+    end
+    return pdef
+end
+
+function Sim.randomize_paint_combo(cfg: OppressorConfig, seed: number): (PaintColorDef, PaintColorDef)
+    local paints = Sim.distinct_paints()
+    local count = #paints
+    local s = math.abs(math.floor(seed))
+    local body_idx = (s % count) + 1
+    local offset = (math.floor(s / count) % math.max(1, count - 1)) + 1
+    local wing_idx = ((body_idx - 1 + offset) % count) + 1
+    local body = paints[body_idx]
+    local wing = paints[wing_idx]
+    cfg.paint_color = body.id
+    cfg.wing_color = wing.id
+    return body, wing
 end
 
 function Sim.cycle_paint_color(cfg: OppressorConfig, delta: number?): PaintColorDef
@@ -768,17 +815,11 @@ function Sim.cycle_wing_color(cfg: OppressorConfig, delta: number?): { id: strin
     local next_idx = ((idx - 1 + step) % count) + 1
     if next_idx == 1 then
         cfg.wing_color = "match"
-        return { id = "match", label = "Match Body / Livery" }
+        return { id = "match", label = "Match Body" }
     end
     local next_paint = Sim.PAINT_COLORS[next_idx - 1]
     cfg.wing_color = next_paint.id
     return { id = next_paint.id, label = next_paint.label }
-end
-
-function Sim.cycle_livery(cfg: OppressorConfig, delta: number?): LiveryDef
-    local next_def = cycle_in_list(Sim.LIVERIES, cfg.livery, delta)
-    cfg.livery = next_def.id
-    return next_def
 end
 
 function Sim.cycle_armor(cfg: OppressorConfig, delta: number?): number
@@ -861,7 +902,6 @@ function Sim.clone_defaults(): OppressorConfig
         use_custom_shell = d.use_custom_shell,
         paint_color = d.paint_color,
         wing_color = d.wing_color,
-        livery = d.livery,
         armor_level = d.armor_level,
         engine_upgrade = d.engine_upgrade,
         smoke_color = d.smoke_color,
@@ -940,9 +980,6 @@ function Sim.sanitize_config(raw: { [string]: any }?): OppressorConfig
     end
     if raw.wing_color == "match" or is_valid_paint(raw.wing_color) then
         cfg.wing_color = raw.wing_color :: string
-    end
-    if is_valid_in_list(Sim.LIVERIES :: { { id: string } }, raw.livery) then
-        cfg.livery = raw.livery :: string
     end
     if type(raw.armor_level) == "number" then
         cfg.armor_level = math.floor(Sim.clamp(raw.armor_level, 0, 5))
@@ -2283,33 +2320,43 @@ function Sim.escape_json(text: string): string
     return escaped
 end
 
-function Sim.encode_vise_menu_json(menu_id: string, title: string, description: string, items: { MenuItemDef }): string
-    local chunks: { string } = {}
-    for i, item in ipairs(items) do
-        if item.kind == "toggle" then
-            chunks[i] = string.format(
-                '{"id":"%s","label":"%s","description":"%s","type":"toggle","value":%s}',
-                Sim.escape_json(item.id),
-                Sim.escape_json(item.label),
-                Sim.escape_json(item.description),
-                if item.value == true then "true" else "false"
-            )
-        else
-            chunks[i] = string.format(
-                '{"id":"%s","label":"%s","description":"%s","type":"action"}',
-                Sim.escape_json(item.id),
-                Sim.escape_json(item.label),
-                Sim.escape_json(item.description)
-            )
+function Sim.encode_vise_menus_json(pages: { MenuPageDef }): string
+    local page_chunks: { string } = {}
+    for pi, page in ipairs(pages) do
+        local item_chunks: { string } = {}
+        for i, item in ipairs(page.items) do
+            if item.kind == "toggle" then
+                item_chunks[i] = string.format(
+                    '{"id":"%s","label":"%s","description":"%s","type":"toggle","value":%s}',
+                    Sim.escape_json(item.id),
+                    Sim.escape_json(item.label),
+                    Sim.escape_json(item.description),
+                    if item.value == true then "true" else "false"
+                )
+            else
+                item_chunks[i] = string.format(
+                    '{"id":"%s","label":"%s","description":"%s","type":"action"}',
+                    Sim.escape_json(item.id),
+                    Sim.escape_json(item.label),
+                    Sim.escape_json(item.description)
+                )
+            end
         end
+        page_chunks[pi] = string.format(
+            '{"id":"%s","title":"%s","description":"%s","items":[%s]}',
+            Sim.escape_json(page.id),
+            Sim.escape_json(page.title),
+            Sim.escape_json(page.description),
+            table.concat(item_chunks, ",")
+        )
     end
-    return string.format(
-        '{"menus":[{"id":"%s","title":"%s","description":"%s","items":[%s]}]}',
-        Sim.escape_json(menu_id),
-        Sim.escape_json(title),
-        Sim.escape_json(description),
-        table.concat(chunks, ",")
-    )
+    return '{"menus":[' .. table.concat(page_chunks, ",") .. "]}"
+end
+
+function Sim.encode_vise_menu_json(menu_id: string, title: string, description: string, items: { MenuItemDef }): string
+    return Sim.encode_vise_menus_json({
+        { id = menu_id, title = title, description = description, items = items },
+    })
 end
 
 local function unescape_json_str(raw: string): string

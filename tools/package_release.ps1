@@ -49,8 +49,11 @@ try {
         "oppressor_mk2.luau",
         "README.md",
         "AGENTS.md",
+        "CREDITS.md",
+        "GEMINI.md",
         "LICENSE",
         ".gitignore",
+        "mods\stream\README.txt",
         "lib\oppressor_mk2_sim.luau",
         "lib\oppressor_mk2_ptfx.luau",
         "lib\oppressor_mk2_hud.luau",
@@ -83,11 +86,13 @@ try {
     }
 
     Write-Host "[4/5] Scanning staged release for forbidden binaries or local paths..."
-    $ForbiddenExt = @(".zdr", ".ztyp", ".zft", ".ztd", ".yft", ".ytd", ".awc", ".rpf", ".#dr", ".#typ", ".bin", ".wav", ".ogg", ".opus", ".ttf", ".otf")
+    $ForbiddenExt = @(".zdr", ".ztyp", ".zft", ".ztd", ".dgtex", ".yft", ".ytd", ".awc", ".rpf", ".#dr", ".#typ", ".bin", ".wav", ".ogg", ".opus", ".ttf", ".otf")
     $ForbiddenRegexes = @(
         '[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\',
         '\\SteamLibrary\\steamapps\\common\\',
-        'vodka-win64'
+        'vodka-win64',
+        'CYBERLEEK',
+        'gmail\.com'
     )
 
     $StagedFiles = Get-ChildItem -Path $StageDir -Recurse -File

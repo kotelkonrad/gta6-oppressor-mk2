@@ -8,12 +8,14 @@ flares & chaff countermeasures.
 
 Optional 3D Oppressor Mk II Shell & Animated Upper Wings
 --------------------------------------------------------
-To compile the local 3D Oppressor Mk II shell (14 glossy paints + animated wing
-and fin parts) from your own legal copies of GTA V and GTA VI, see the step-by-step
-instructions in `README.md` (`tools/prepare_oppressor2_mesh.py` +
+To compile the local 3D Oppressor Mk II shell (169 compiled archetypes: 33 glossy
+and matte paint shells, 132 painted wing/blade variants, 3 nose weapon pods, and
+1 EMS supercharger block) from your own legal copies of GTA V and GTA VI, see the
+step-by-step instructions in `README.md` (`tools/prepare_oppressor2_mesh.py` +
 `tools/build_oppressor2_glossy.py`). That generates:
-- `mods/stream/addon/oppressor2_shell*.zdr` (14 glossy paint variants)
-- `mods/stream/addon/oppressor2_{wing,fins}_{l,r}.zdr` (4 wing/fin parts)
+- `mods/stream/addon/oppressor2_shell*.zdr` (25 glossy + 8 matte paint variants)
+- `mods/stream/addon/oppressor2_{wing,fins}_{l,r}*.zdr` (132 painted wing/blade variants)
+- `mods/stream/addon/oppressor2_pod_{rockets,cannon,mg}.zdr` & `oppressor2_engine_a.zdr`
 - `mods/stream/am_electronics.ztyp` (archetype definitions matching the donor type)
 
 Standalone Vehicle Add-on Support (`oppressor2`)

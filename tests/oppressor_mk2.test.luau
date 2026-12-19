@@ -1383,7 +1383,7 @@ T.test("explosive cannon hits SHAPETEST target at raycast point and half-throttl
     T.wait(60)
 end)
 
-T.test("Terrorbyte Workshop: Dolla Dolla livery, wing colors, EMS supercharger, Lazer PTFX afterburner, and headlights", function()
+T.test("Terrorbyte Workshop: wing colors, EMS supercharger, Lazer PTFX afterburner, and headlights", function()
     local BIKE_WS = 766
     -- Wait for boost capacitor recharge from prior test before T.reset() clears native call logs
     T.wait(3600)
@@ -1408,7 +1408,6 @@ T.test("Terrorbyte Workshop: Dolla Dolla livery, wing colors, EMS supercharger, 
         tonumber(vise.mm3_64("oppressor2_fins_r")),
         tonumber(vise.mm3_64("oppressor2_pod_rockets")),
         tonumber(vise.mm3_64("pulsebike")),
-        tonumber(vise.mm3_64("oppressor2_shell_liv_dolla")),
         tonumber(vise.mm3_64("oppressor2_engine_a")),
         tonumber(vise.mm3_64("oppressor2_wing_l")),
         tonumber(vise.mm3_64("oppressor2_wing_r")),
@@ -1432,11 +1431,6 @@ T.test("Terrorbyte Workshop: Dolla Dolla livery, wing colors, EMS supercharger, 
     end
     T.equal(idle_ab_count, 0, "idle hover at 0 km/h must not emit afterburner or nitrous PTFX")
     T.truthy(idle_haze_count >= 1, "idle hover must emit subtle jet heat-haze PTFX (veh_plane_exhaust_jet)")
-
-    T.clear_events()
-    vise.events.emit("oppressor_mk2:cycle_livery")
-    T.wait(200)
-    T.logged("attached 3D shell oppressor2_shell_liv_dolla")
 
     T.clear_events()
     vise.events.emit("oppressor_mk2:cycle_wing_color")
@@ -1488,7 +1482,6 @@ T.test("Terrorbyte Workshop: Dolla Dolla livery, wing colors, EMS supercharger, 
     local lights = T.calls("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32")
     T.truthy(#lights >= 2, "expected colored headlight beams")
 
-    for _ = 1, 6 do vise.events.emit("oppressor_mk2:cycle_livery"); T.wait(10) end
     for _ = 1, 75 do vise.events.emit("oppressor_mk2:cycle_wing_color"); T.wait(1) end
     for _ = 1, 4 do vise.events.emit("oppressor_mk2:cycle_engine"); T.wait(10) end
     for _ = 1, 13 do vise.events.emit("oppressor_mk2:cycle_headlight"); T.wait(10) end
@@ -1881,6 +1874,138 @@ T.test("fires native GTA VI Lazer rocket (0x45EAE10D) on dumbfire, SM-69 (0x3DB0
     T.equal(exps[#exps][3], 38)
     T.near(exps[#exps][2].y, 65.0, 0.1)
 
+    vise.events.emit("vise.mods.restore_all")
+    T.wait(60)
+end)
+
+T.test("targeted paint selection applies WINGS, BODY, and BOTH independently", function()
+    local BIKE_PAINT = 791
+    setup_base_world()
+    T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", BIKE_PAINT)
+    T.fake("STREAMING::IS_MODEL_VALID", "b", true)
+    T.fake("STREAMING::HAS_MODEL_LOADED", "b", true)
+    T.fake("VISE::_CREATE_OBJECT", "i32", 1)
+    T.fake("ENTITY::DOES_ENTITY_EXIST", "b", true)
+    T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "b", true)
+
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", {
+        810, 811, 812, 813, 814, 815,
+        821, 822, 823, 824,
+        830,
+        840, 841, 842, 843, 844,
+    })
+    T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
+        tonumber(vise.mm3_64("pulsebike")),
+        tonumber(vise.mm3_64("oppressor2_shell")),
+        tonumber(vise.mm3_64("oppressor2_wing_l")),
+        tonumber(vise.mm3_64("oppressor2_wing_r")),
+        tonumber(vise.mm3_64("oppressor2_fins_l")),
+        tonumber(vise.mm3_64("oppressor2_fins_r")),
+        tonumber(vise.mm3_64("oppressor2_pod_rockets")),
+        tonumber(vise.mm3_64("oppressor2_wing_l_matte_red")),
+        tonumber(vise.mm3_64("oppressor2_wing_r_matte_red")),
+        tonumber(vise.mm3_64("oppressor2_fins_l_matte_red")),
+        tonumber(vise.mm3_64("oppressor2_fins_r_matte_red")),
+        tonumber(vise.mm3_64("oppressor2_shell_gold")),
+        tonumber(vise.mm3_64("oppressor2_shell_blue")),
+        tonumber(vise.mm3_64("oppressor2_wing_l_blue")),
+        tonumber(vise.mm3_64("oppressor2_wing_r_blue")),
+        tonumber(vise.mm3_64("oppressor2_fins_l_blue")),
+        tonumber(vise.mm3_64("oppressor2_fins_r_blue")),
+    })
+    T.press("F6")
+    T.wait(900)
+    T.logged("attached 3D shell oppressor2_shell")
+
+    -- 1. Apply matte_red to WINGS only -> emits wing_color_change and swaps wings without respawning body shell
+    T.clear_events()
+    local creates_before_wings = #T.calls("VISE::_CREATE_OBJECT", "u64,v3,b")
+    vise.events.emit("oppressor_mk2:set_paint", { id = "matte_red", target = "WINGS" })
+    T.wait(900)
+
+    local wing_hash = tonumber(vise.mm3_64("oppressor2_wing_l_matte_red"))
+    local body_black_hash = tonumber(vise.mm3_64("oppressor2_shell"))
+    local saw_wing_matte_red = false
+    local created_after_wings = T.calls("VISE::_CREATE_OBJECT", "u64,v3,b")
+    for i = creates_before_wings + 1, #created_after_wings do
+        local h = created_after_wings[i][1]
+        if h == wing_hash then
+            saw_wing_matte_red = true
+        end
+        T.truthy(h ~= body_black_hash, "WINGS target must not respawn body shell")
+    end
+    T.truthy(saw_wing_matte_red, "expected oppressor2_wing_l_matte_red spawn for WINGS target")
+
+    local saw_wing_ev = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "wing_color_change" and ev.payload.detail == "matte_red" then
+            saw_wing_ev = true
+            break
+        end
+    end
+    T.truthy(saw_wing_ev, "expected wing_color_change event for matte_red")
+
+    -- 2. Apply gold to BODY only -> emits paint_change and spawns gold body shell
+    T.clear_events()
+    local creates_before_body = #created_after_wings
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 830 })
+    T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
+        tonumber(vise.mm3_64("pulsebike")),
+        tonumber(vise.mm3_64("oppressor2_shell_gold")),
+    })
+    vise.events.emit("oppressor_mk2:set_paint", { id = "gold", target = "BODY" })
+    T.wait(450)
+
+    local gold_shell_hash = tonumber(vise.mm3_64("oppressor2_shell_gold"))
+    local saw_gold_shell = false
+    local created_after_body = T.calls("VISE::_CREATE_OBJECT", "u64,v3,b")
+    for i = creates_before_body + 1, #created_after_body do
+        if created_after_body[i][1] == gold_shell_hash then
+            saw_gold_shell = true
+            break
+        end
+    end
+    T.truthy(saw_gold_shell, "expected oppressor2_shell_gold spawn for BODY target")
+
+    local saw_gold_ev = false
+    for _, ev in ipairs(T.events("oppressor_mk2:action")) do
+        if ev.payload ~= nil and ev.payload.kind == "paint_change" and ev.payload.detail == "gold" then
+            saw_gold_ev = true
+            break
+        end
+    end
+    T.truthy(saw_gold_ev, "expected paint_change event for gold")
+
+    -- 3. Apply blue to BOTH -> resets wings to match blue and spawns blue shell + blue wing
+    T.clear_events()
+    local creates_before_both = #created_after_body
+    T.fake_seq("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", { 840, 841, 842, 843, 844 })
+    T.fake_seq("ENTITY::GET_ENTITY_MODEL", "u64", {
+        tonumber(vise.mm3_64("pulsebike")),
+        tonumber(vise.mm3_64("oppressor2_shell_blue")),
+        tonumber(vise.mm3_64("oppressor2_wing_l_blue")),
+        tonumber(vise.mm3_64("oppressor2_wing_r_blue")),
+        tonumber(vise.mm3_64("oppressor2_fins_l_blue")),
+        tonumber(vise.mm3_64("oppressor2_fins_r_blue")),
+    })
+    vise.events.emit("oppressor_mk2:set_paint", { id = "blue", target = "BOTH" })
+    T.wait(1000)
+
+    local blue_shell_hash = tonumber(vise.mm3_64("oppressor2_shell_blue"))
+    local blue_wing_hash = tonumber(vise.mm3_64("oppressor2_wing_l_blue"))
+    local saw_blue_shell = false
+    local saw_blue_wing = false
+    local created_after_both = T.calls("VISE::_CREATE_OBJECT", "u64,v3,b")
+    for i = creates_before_both + 1, #created_after_both do
+        local h = created_after_both[i][1]
+        if h == blue_shell_hash then saw_blue_shell = true end
+        if h == blue_wing_hash then saw_blue_wing = true end
+    end
+    T.truthy(saw_blue_shell, "expected oppressor2_shell_blue spawn for BOTH target")
+    T.truthy(saw_blue_wing, "expected oppressor2_wing_l_blue spawn for BOTH target")
+
+    vise.events.emit("oppressor_mk2:set_paint", { id = "black", target = "BOTH" })
+    T.wait(40)
     vise.events.emit("vise.mods.restore_all")
     T.wait(60)
 end)

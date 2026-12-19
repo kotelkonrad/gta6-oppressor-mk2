@@ -1,5 +1,6 @@
 # Local extracted or compiled game assets (never commit copyrighted Rockstar Games files)
 assets_gtav/
+mods/textures/
 mods/stream/*.zdr
 mods/stream/*.ztyp
 mods/stream/*.zft
@@ -8,6 +9,7 @@ mods/stream/**/*.zdr
 mods/stream/**/*.ztyp
 mods/stream/**/*.zft
 mods/stream/**/*.ztd
+*.dgtex
 oppressor_mk2_sfx/*.wav
 oppressor_mk2_sfx/*.opus
 oppressor_mk2_sfx/*.ogg

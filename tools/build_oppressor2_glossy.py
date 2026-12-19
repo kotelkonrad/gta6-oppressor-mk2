@@ -1,11 +1,13 @@
 """Compiles all Oppressor Mk II `.zdr` models + `am_electronics.ztyp` from prepared
 Wavefront OBJ files with a **GLOSSY** (or **MATTE**) GTA Online-style finish:
 
-- 25 glossy + 8 matte body paint variants + 6 livery shells.
+- 25 glossy + 8 matte body paint variants (33 body shells).
 - 4 animated attachment parts (`oppressor2_wing_l`, `oppressor2_wing_r`,
   `oppressor2_fins_l`, `oppressor2_fins_r`), each compiled across all 33 glossy
-  & matte paint variants so lower wings and upper blades can match or mix colors.
+  & matte paint variants (132 wing/blade parts) so lower wings and upper blades
+  can match or mix colors.
 - 4 static addon parts (homing missile pods, explosive cannon, twin MG, EMS engine).
+- Total: 169 compiled archetypes in `am_electronics.ztyp`.
 - Shares ONLY `DIFFUSE_TEX` from donor shader 3's 5x5 colour chart into the
   donor's body shader (`shader 0`), keeping shader 0's original **GLOSSY**
   specular & reflection properties (or matte specular for matte finishes).
@@ -70,15 +72,6 @@ MATTE_VARIANTS = [
     ('oppressor2_shell_matte_green', (1, 3)),
     ('oppressor2_shell_matte_olive', (1, 0)),
     ('oppressor2_shell_matte_purple', (3, 3)),
-]
-
-LIVERY_VARIANTS = [
-    ('oppressor2_shell_liv_dolla', 'dolla'),
-    ('oppressor2_shell_liv_tartan', 'tartan'),
-    ('oppressor2_shell_liv_shark', 'shark'),
-    ('oppressor2_shell_liv_splatter', 'splatter'),
-    ('oppressor2_shell_liv_camo', 'camo'),
-    ('oppressor2_shell_liv_racing', 'racing'),
 ]
 
 ANIMATED_PARTS = [
@@ -247,24 +240,6 @@ def main():
         write_bytes(zdr_path, zdr_bytes, f'MATTE paint={swatch} ({len(zdr_bytes)} bytes)')
         all_models.append(model_name)
 
-    lod2_obj = os.path.join(prep_dir, 'oppressor2_shell_lod2.obj')
-    for model_name, liv_id in LIVERY_VARIANTS:
-        liv_objs = [
-            os.path.join(prep_dir, f'oppressor2_shell_liv_{liv_id}.obj'),
-            os.path.join(prep_dir, f'oppressor2_shell_liv_{liv_id}_lod1.obj'),
-            lod2_obj,
-        ]
-        liv_objs = [p for p in liv_objs if os.path.isfile(p)]
-        if not liv_objs:
-            raise SystemExit(f'missing livery OBJs for {model_name}')
-        zdr_bytes = compile_glossy_zdr(
-            donor_bytes, body_shader, has_glass_shader, liv_objs, (4, 1),
-            drawable_write, read_obj, obj_materials, finish='glossy',
-        )
-        zdr_path = os.path.join(args.out, 'addon', model_name + '.zdr')
-        write_bytes(zdr_path, zdr_bytes, f'GLOSSY livery={liv_id} ({len(zdr_bytes)} bytes)')
-        all_models.append(model_name)
-
     for part_name, rel_objs in ANIMATED_PARTS:
         part_objs = [os.path.join(prep_dir, r) for r in rel_objs if os.path.isfile(os.path.join(prep_dir, r))]
         if not part_objs:
@@ -288,22 +263,6 @@ def main():
             )
             zdr_path = os.path.join(args.out, 'addon', variant_name + '.zdr')
             write_bytes(zdr_path, zdr_bytes, f'MATTE animated part paint={swatch} ({len(zdr_bytes)} bytes)')
-            all_models.append(variant_name)
-        for _liv_shell, liv_id in LIVERY_VARIANTS:
-            variant_name = f'{part_name}_liv_{liv_id}'
-            liv_part_objs = [
-                os.path.join(prep_dir, f'{part_name}_liv_{liv_id}.obj'),
-                os.path.join(prep_dir, f'{part_name}_liv_{liv_id}_lod1.obj'),
-            ]
-            liv_part_objs = [p for p in liv_part_objs if os.path.isfile(p)]
-            if not liv_part_objs:
-                raise SystemExit(f'missing livery OBJs for {variant_name}')
-            zdr_bytes = compile_glossy_zdr(
-                donor_bytes, body_shader, has_glass_shader, liv_part_objs, (4, 1),
-                drawable_write, read_obj, obj_materials, finish='glossy',
-            )
-            zdr_path = os.path.join(args.out, 'addon', variant_name + '.zdr')
-            write_bytes(zdr_path, zdr_bytes, f'GLOSSY animated part livery={liv_id} ({len(zdr_bytes)} bytes)')
             all_models.append(variant_name)
 
     for part_name, rel_objs in STATIC_ADDON_PARTS:

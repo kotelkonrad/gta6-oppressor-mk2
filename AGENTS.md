@@ -1,4 +1,4 @@
-# Oppressor Mk II Mod for GTA VI (`1.0.2.1` / VISE v0.7.1) — Contributor & Agent Guide
+# Oppressor Mk II Mod for GTA VI (`1.0.2.1` / VISE v0.9.0) — Contributor & Agent Guide
 
 Canonical engineering instructions for human contributors and AI coding agents (**Codex**, **Gemini / Antigravity**, **Claude**, etc.) working on this repository.
 (`GEMINI.md` imports `@AGENTS.md`; do not duplicate these rules into separate tool-specific files.)
@@ -12,17 +12,18 @@ Canonical engineering instructions for human contributors and AI coding agents (
 - **`lib/oppressor_mk2_ptfx.luau`** — Native GTA VI looped PTFX manager (lower/upper afterburners, nitrous, idle jet heat-haze, silent dust/water downwash, colored parachute smoke trail, missile & flare trails, electric chaff sparks) + hot-reload handle persistence.
 - **`lib/oppressor_mk2_hud.luau`** — Pure `vise.ui.*` DX12 renderer (**zero native calls**) for the GTA VI Compact/Full HUD panels, Lazer radial wheel, quick-switch toast, Chaff banner, free-aim & lock-on reticles, and projected CM cores.
 - **`oppressor_mk2_ui/`** — Pre-generated frosted-glass weapon wheel frames, ring, vignette, and 9 procedural metallic SDF PNG icons. (`oppressor_mk2_ui/wheel_font.ttf` is gitignored — never commit proprietary OS fonts.)
-- **`tests/oppressor_mk2_sim.test.luau`** — Pure-Luau unit tests (22 tests) covering hover spring/damping, boost recharge, air sink, homing lock-on/interception, Terrorbyte loadouts, liveries, HUD styles, and wheel tabs/selection.
-- **`tests/oppressor_mk2.test.luau`** — End-to-end offline fake-host tests (`vise_test`, 28 tests) covering spawn (`End`), MC Recall, `oppressor2` vs `pulsebike` fallback, shell/wing attach & detach, straight-line gamepad stability, dismount anchor/freeze & vehicle-entry unfreeze, wheel open/slow-mo/fire latches/`LB+DPAD_RIGHT` passthrough, native PTFX trails/smoke/flares/chaff VFX, boost camera shake, HUD style toggle, `vise-menu` sync/commands, `restore_all`, and `on_unload`.
+- **`tests/oppressor_mk2_sim.test.luau`** — Pure-Luau unit tests (24 tests) covering hover spring/damping, boost recharge, air sink, homing lock-on/interception, Terrorbyte loadouts, paint targets, 3-page `vise-menu` JSON budgets, HUD styles, and wheel tabs/selection.
+- **`tests/oppressor_mk2.test.luau`** — End-to-end offline fake-host tests (`vise_test`, 31 tests) covering spawn (`End`), MC Recall, `oppressor2` vs `pulsebike` fallback, shell/wing attach & detach, rapid paint-swap coalescing, targeted paint selection (`BOTH` / `BODY` / `WINGS`), stock GTA VI Lazer rocket (`0x45EAE10D`) & SM-69 (`0x3DB03763`) weapon firing, straight-line gamepad stability, dismount anchor/freeze & vehicle-entry unfreeze, wheel open/slow-mo/fire latches/`LB+DPAD_RIGHT` passthrough, native PTFX trails/smoke/flares/chaff VFX, boost camera shake, HUD style toggle, `vise-menu` sync/commands, `restore_all`, and `on_unload`.
 - **`tools/build_oppressor2_ui.py`** — Regenerates the `oppressor_mk2_ui/*.png` sprite pack using only Python stdlib and optionally copies a local condensed font to `oppressor_mk2_ui/wheel_font.ttf`.
 - **`tools/build_oppressor2_cm_sfx.py`** — Synthesizes 32 kHz mono PCM16 WAVs (`oppressor_mk2_sfx/cm_flare.wav`, `cm_chaff.wav`, `cm_smoke.wav`, `ammo_empty.wav`) with zero copyrighted dependencies.
-- **`tools/prepare_oppressor2_mesh.py`** — Converts an OpenRAGE-exported GTA V `oppressor2.gltf` + modkit `.yft`s and liveries into RAGE9-validated Wavefront OBJs split into `body` (`oppressor2_shell*`), 6 body liveries, lower skids (`wing_l`/`wing_r` + 6 liveries), upper extendable wings (`fins_l`/`fins_r` + 6 liveries), 3 nose weapon pods, and EMS engine block.
-- **`tools/build_oppressor2_glossy.py`** — Compiles 199 glossy/matte/livery/wing/pod `.zdr` drawables into `mods/stream/addon/` plus all 199 archetypes in `mods/stream/am_electronics.ztyp`.
+- **`tools/prepare_oppressor2_mesh.py`** — Converts an OpenRAGE-exported GTA V `oppressor2.gltf` + modkit `.yft`s into RAGE9-validated Wavefront OBJs split into `body` (`oppressor2_shell*`), lower skids (`wing_l`/`wing_r`), upper extendable wings (`fins_l`/`fins_r`), 3 nose weapon pods, and EMS engine block.
+- **`tools/build_oppressor2_glossy.py`** — Compiles 169 glossy/matte/wing/pod `.zdr` drawables into `mods/stream/addon/` plus all 169 archetypes in `mods/stream/am_electronics.ztyp`.
 - **`tools/build_oppressor2_zdr.ps1`** — PowerShell helper around OpenRAGE donor extraction and single-shell `.zdr` + `.ztyp` building via VISE `stream_prop.py`.
 - **`tools/prepare_oppressor2_audio.py`** — Normalizes/resamples/crossfade-loops locally extracted GTA V WAVs into `oppressor_mk2_sfx/*.wav`.
+- **`CREDITS.md`** — Framework, tooling, community inspiration, and IP acknowledgements.
 - **`mods/stream/README.txt`** — Notes on optional `vise-vfs.asi` 3D streaming files.
 - **`.vscode/settings.json` & `.vscode/tasks.json`** — `luau-lsp` & VS Code task wiring referencing `${env:VISE_DIR}` and `${env:GAME_RUNNER_DIR}`.
-- **Excluded via `.gitignore` (never commit):** `assets_gtav/`, `mods/stream/**/*.zdr`, `mods/stream/**/*.ztyp`, `mods/stream/**/*.zft`, `oppressor_mk2_sfx/*.wav`, `oppressor_mk2_ui/*.ttf`, `*.yft`, `*.ytd`, `*.awc`, `*.rpf`, `*.#dr`, `*.#typ`, `*.bin`.
+- **Excluded via `.gitignore` (never commit):** `assets_gtav/`, `mods/textures/`, `mods/stream/**/*.zdr`, `mods/stream/**/*.ztyp`, `mods/stream/**/*.zft`, `oppressor_mk2_sfx/*.wav`, `oppressor_mk2_ui/*.ttf`, `*.dgtex`, `*.yft`, `*.ytd`, `*.awc`, `*.rpf`, `*.#dr`, `*.#typ`, `*.bin`.
 
 ---
 
@@ -61,7 +62,7 @@ python "$env:VISE_DIR\scripts\validate-luau-scripts.py" --strict --check `
   tests\oppressor_mk2.test.luau `
   tests\oppressor_mk2_sim.test.luau
 
-# 2. Full offline unit + fake-host integration suite (50 passed, 0 failed across 2 files)
+# 2. Full offline unit + fake-host integration suite (55 passed, 0 failed across 2 files)
 python "$env:VISE_DIR\scripts\vise-manage.py" test --verbose .
 ```
 
@@ -72,7 +73,7 @@ After deploying to `$env:GAME_RUNNER_DIR`:
 python "$env:VISE_DIR\scripts\vise-manage.py" doctor --target "$env:GAME_RUNNER_DIR"
 ```
 
-**Testing standard:** Add or update coverage in `tests/oppressor_mk2_sim.test.luau` and/or `tests/oppressor_mk2.test.luau` whenever changing physics, controls, weapons, countermeasures, UI wheel state, or native interactions. Keep both `0 errors, 0 warnings` on strict check and all 36+ tests passing.
+**Testing standard:** Add or update coverage in `tests/oppressor_mk2_sim.test.luau` and/or `tests/oppressor_mk2.test.luau` whenever changing physics, controls, weapons, countermeasures, UI wheel state, or native interactions. Keep both `0 errors, 0 warnings` on strict check and all 55+ tests passing.
 
 ---
 
@@ -103,6 +104,8 @@ Never guess native names, hashes, or ABI signatures — always verify against `$
    - Use per-button release latches (`wheel_block_rb`, `wheel_block_e`, `wheel_block_lmb`) after closing/selecting on the wheel instead of blind time delays so fresh `RB` presses right after wheel close still fire immediately.
    - Holding `LB` and pressing `D-Pad Right` must cancel the wheel cleanly without consuming `vise-menu`'s controller combo (`LB + D-Pad Right`).
    - `vise.ui.on_hud` continues rendering while `vise-menu.asi` owns `Insert`; expose settings cleanly via `vise.menu.sync` and `vise.menu.poll_cmd`.
+   - Keep the 3-page `vise-menu` JSON payload (`oppressor_mk2`, `oppressor_mk2_paint`, `oppressor_mk2_workshop`) well under `vise-luau`'s `32 KiB` / `1024`-node limits (`< 24 KiB`, `< 700` nodes), and coalesce rapid paint/wing swaps so late in-flight attachments are reaped cleanly without leaving parts on the ground.
+   - Dumbfire rockets fire stock GTA VI `1.0.2.1` P-996 Lazer rocket (`0x45EAE10D`) and Standard MG fires scripted SM-69 (`0x3DB03763`), while `HOMING` keeps steered guidance.
 7. **Explosions, VFX & countermeasures:**
    - `FIRE::ADD_EXPLOSION` takes 7 cells with a **packed 16-byte `Vector3`** (`"v3,i32,f32,b,b,f32,b->"`). `eExplosionTag` values are renumbered compared to GTA V (`EXP_TAG_DIR_FLAME = 9`, `EXP_TAG_SMOKEGRENADE = 13`, `EXP_TAG_VEHICLE_BULLET = 19`, `EXP_TAG_FLARE = 37`, `EXP_TAG_ROCKET = 38`, `EXP_TAG_EXTINGUISHER_POWDER = 47`).
    - `damageScale` **must be `> 0.0` (e.g., `1.0`)** for visible `EXP_TAG_FLARE`, `EXP_TAG_SMOKEGRENADE`, and `EXP_TAG_EXTINGUISHER_POWDER` effects; `0.0` suppresses rendering. `GRAPHICS::_START_PARTICLE_FX_NON_LOOPED_*` are noop stubs in `1.0.2.1`.

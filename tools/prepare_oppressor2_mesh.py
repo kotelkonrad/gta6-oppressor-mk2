@@ -12,51 +12,15 @@ Features:
   `drawable_write.index_buffer()` packs clusters compactly well below limits.
 """
 import argparse
-import heapq
 import json
 import math
 import os
 import struct
 import sys
-import zlib
 
 
 WING_HINGE_X = 0.085
 WING_HINGE_Z = -0.255
-
-# 5x5 donor palette chart (col, row) -> (R, G, B)
-PALETTE_RGB = {
-    (0, 0): (185, 185, 185),  # light grey
-    (1, 0): (118, 128, 104),  # grey-green
-    (2, 0): (82, 58, 40),     # dark brown
-    (3, 0): (150, 74, 44),    # rust
-    (4, 0): (34, 132, 128),   # teal
-    (0, 1): (225, 225, 225),  # near white
-    (1, 1): (128, 128, 128),  # mid grey
-    (2, 1): (56, 142, 68),    # green
-    (3, 1): (84, 98, 112),    # slate
-    (4, 1): (22, 22, 26),     # near black
-    (0, 2): (56, 64, 74),     # dark slate
-    (1, 2): (100, 122, 142),  # blue grey
-    (2, 2): (96, 210, 72),    # bright green
-    (3, 2): (36, 96, 200),    # blue
-    (4, 2): (204, 130, 148),  # dusty pink
-    (0, 3): (42, 44, 48),     # charcoal
-    (1, 3): (32, 76, 42),     # dark green
-    (2, 3): (208, 168, 54),   # gold
-    (3, 3): (108, 42, 128),   # plum
-    (4, 3): (128, 26, 28),    # dark red
-    (0, 4): (238, 214, 42),   # yellow
-    (1, 4): (232, 128, 30),   # amber
-    (2, 4): (246, 246, 246),  # white
-    (3, 4): (88, 188, 238),   # sky blue
-    (4, 4): (218, 36, 36),    # red
-}
-
-DOLLA_ALLOWED = (
-    (0, 0), (1, 0), (0, 1), (2, 1), (1, 3),
-    (2, 2), (2, 4), (0, 3), (4, 1), (2, 3),
-)
 
 COMPONENT_TYPE = {
     5120: ('b', 1),
@@ -127,108 +91,15 @@ def _vk(p):
     return (round(p[0], 3), round(p[1], 3), round(p[2], 3))
 
 
-def _paeth(a, b, c):
-    p = a + b - c
-    pa = abs(p - a)
-    pb = abs(p - b)
-    pc = abs(p - c)
-    if pa <= pb and pa <= pc:
-        return a
-    if pb <= pc:
-        return b
-    return c
-
-
-def load_png_downsampled(path, step=4):
-    """Pure-Python 8-bit RGB/RGBA PNG reader with block downsampling."""
-    with open(path, 'rb') as f:
-        data = f.read()
-    if data[:8] != b'\x89PNG\r\n\x1a\n':
-        raise ValueError(f'Not a PNG file: {path}')
-    pos = 8
-    width = height = bit_depth = color_type = 0
-    idat = bytearray()
-    while pos < len(data):
-        length = struct.unpack_from('>I', data, pos)[0]
-        ctype = data[pos + 4:pos + 8]
-        chunk = data[pos + 8:pos + 8 + length]
-        pos += 12 + length
-        if ctype == b'IHDR':
-            width, height, bit_depth, color_type = struct.unpack('>IIBB', chunk[:10])
-        elif ctype == b'IDAT':
-            idat.extend(chunk)
-        elif ctype == b'IEND':
-            break
-    if bit_depth != 8 or color_type not in (2, 6):
-        raise ValueError(f'Unsupported PNG format (bit_depth={bit_depth}, color_type={color_type})')
-    bpp = 3 if color_type == 2 else 4
-    raw = zlib.decompress(bytes(idat))
-    stride = width * bpp
-    rows = []
-    prev = bytearray(stride)
-    idx = 0
-    for _ in range(height):
-        ftype = raw[idx]
-        idx += 1
-        scan = bytearray(raw[idx:idx + stride])
-        idx += stride
-        if ftype == 1:
-            for i in range(bpp, stride):
-                scan[i] = (scan[i] + scan[i - bpp]) & 0xFF
-        elif ftype == 2:
-            for i in range(stride):
-                scan[i] = (scan[i] + prev[i]) & 0xFF
-        elif ftype == 3:
-            for i in range(stride):
-                a = scan[i - bpp] if i >= bpp else 0
-                scan[i] = (scan[i] + ((a + prev[i]) >> 1)) & 0xFF
-        elif ftype == 4:
-            for i in range(stride):
-                a = scan[i - bpp] if i >= bpp else 0
-                b = prev[i]
-                c = prev[i - bpp] if i >= bpp else 0
-                scan[i] = (scan[i] + _paeth(a, b, c)) & 0xFF
-        rows.append(scan)
-        prev = scan
-
-    dw = max(1, width // step)
-    dh = max(1, height // step)
-    pixels = []
-    for y in range(dh):
-        sy = min(height - 1, y * step + step // 2)
-        row = rows[sy]
-        out_row = []
-        for x in range(dw):
-            sx = min(width - 1, x * step + step // 2) * bpp
-            out_row.append((row[sx], row[sx + 1], row[sx + 2]))
-        pixels.append(out_row)
-    return dw, dh, pixels
-
-
-def nearest_swatch(r, g, b, allowed=None):
-    candidates = allowed if allowed is not None else PALETTE_RGB.keys()
-    best = (4, 1)
-    best_d = 10**12
-    for sw in candidates:
-        pr, pg, pb = PALETTE_RGB[sw]
-        d = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2
-        if d < best_d:
-            best_d = d
-            best = sw
-    return f'pal_{best[0]}_{best[1]}'
-
-
 def convert_mesh_parts(gltf, bin_data, mesh_idx, z_offset=0.0):
     mesh_def = gltf['meshes'][mesh_idx]
-    raw_tris = []  # (pa, pb, pc, na, nb, nc, mat_name, ja, jb, jc, uva, uvb, uvc)
+    raw_tris = []  # (pa, pb, pc, na, nb, nc, mat_name, ja, jb, jc)
 
     for prim in mesh_def.get('primitives', []):
         attrs = prim['attributes']
         pos_list = read_accessor(gltf, bin_data, attrs['POSITION'])
         nrm_list = read_accessor(gltf, bin_data, attrs['NORMAL']) if 'NORMAL' in attrs else None
         jts_list = read_accessor(gltf, bin_data, attrs['JOINTS_0']) if 'JOINTS_0' in attrs else None
-        uv_key = 'TEXCOORD_1' if 'TEXCOORD_1' in attrs else ('TEXCOORD_0' if 'TEXCOORD_0' in attrs else None)
-        uv_list = read_accessor(gltf, bin_data, attrs[uv_key]) if uv_key else None
         idx_list = read_accessor(gltf, bin_data, prim['indices'])
 
         mat_idx = prim.get('material', 0)
@@ -247,10 +118,7 @@ def convert_mesh_parts(gltf, bin_data, mesh_idx, z_offset=0.0):
             ja = int(jts_list[ia][0]) if jts_list is not None else -1
             jb = int(jts_list[ib][0]) if jts_list is not None else -1
             jc = int(jts_list[ic][0]) if jts_list is not None else -1
-            uva = (float(uv_list[ia][0]), float(uv_list[ia][1])) if uv_list is not None else (0.5, 0.5)
-            uvb = (float(uv_list[ib][0]), float(uv_list[ib][1])) if uv_list is not None else (0.5, 0.5)
-            uvc = (float(uv_list[ic][0]), float(uv_list[ic][1])) if uv_list is not None else (0.5, 0.5)
-            raw_tris.append((pa, pb, pc, na, nb, nc, mat_name, ja, jb, jc, uva, uvb, uvc))
+            raw_tris.append((pa, pb, pc, na, nb, nc, mat_name, ja, jb, jc))
 
     tri_part = [None] * len(raw_tris)
     for ti, tri in enumerate(raw_tris):
@@ -360,182 +228,7 @@ def convert_mesh_parts(gltf, bin_data, mesh_idx, z_offset=0.0):
 
         out_parts[part] = (positions, normals, tris_by_mat)
 
-    part_uv_tris = {}
-    for part in PARTS:
-        if part == 'wing_l':
-            sx, sz = +WING_HINGE_X, -WING_HINGE_Z
-        elif part == 'wing_r':
-            sx, sz = -WING_HINGE_X, -WING_HINGE_Z
-        else:
-            sx, sz = 0.0, 0.0
-
-        def shifted_p(p, jv):
-            px, py, pz = p[0] + sx, p[1], p[2] + sz
-            if part == 'fins_l' and jv not in (38, 40):
-                px = min(-0.02, px + 0.12)
-            elif part == 'fins_r' and jv not in (37, 39):
-                px = max(0.02, px - 0.12)
-            return (px, py, pz)
-
-        uv_list = []
-        for ti, t in enumerate(raw_tris):
-            if tri_part[ti] != part:
-                continue
-            if part in ('fins_l', 'fins_r') or t[6] == 'chassis':
-                uv_list.append((
-                    shifted_p(t[0], t[7]),
-                    shifted_p(t[1], t[8]),
-                    shifted_p(t[2], t[9]),
-                    t[3], t[4], t[5],
-                    t[10], t[11], t[12],
-                ))
-        part_uv_tris[part] = uv_list
-
-    return out_parts, part_uv_tris
-
-
-def subdivide_chassis_tris(chassis_tris, max_edge=0.068, max_tris=12500):
-    """Refines largest chassis triangles via longest-edge bisection up to max_tris."""
-    if len(chassis_tris) >= max_tris:
-        return list(chassis_tris)
-
-    def max_edge_len(tri):
-        p0, p1, p2 = tri[0], tri[1], tri[2]
-        d01 = math.dist(p0, p1)
-        d12 = math.dist(p1, p2)
-        d20 = math.dist(p2, p0)
-        return max(d01, d12, d20)
-
-    heap = []
-    for idx, tri in enumerate(chassis_tris):
-        me = max_edge_len(tri)
-        heap.append((-me, idx, tri))
-    heapq.heapify(heap)
-    next_idx = len(chassis_tris)
-
-    while heap and len(heap) < max_tris:
-        neg_me, _, tri = heap[0]
-        if -neg_me <= max_edge:
-            break
-        heapq.heappop(heap)
-        p0, p1, p2, n0, n1, n2, uv0, uv1, uv2 = tri
-        d01 = math.dist(p0, p1)
-        d12 = math.dist(p1, p2)
-        d20 = math.dist(p2, p0)
-
-        def mid3(a, b):
-            return ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5)
-
-        def mid2(a, b):
-            return ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5)
-
-        if d01 >= d12 and d01 >= d20:
-            pm = mid3(p0, p1)
-            nm = norm3(mid3(n0, n1))
-            uvm = mid2(uv0, uv1)
-            t1 = (p0, pm, p2, n0, nm, n2, uv0, uvm, uv2)
-            t2 = (pm, p1, p2, nm, n1, n2, uvm, uv1, uv2)
-        elif d12 >= d01 and d12 >= d20:
-            pm = mid3(p1, p2)
-            nm = norm3(mid3(n1, n2))
-            uvm = mid2(uv1, uv2)
-            t1 = (p0, p1, pm, n0, n1, nm, uv0, uv1, uvm)
-            t2 = (p0, pm, p2, n0, nm, n2, uv0, uvm, uv2)
-        else:
-            pm = mid3(p2, p0)
-            nm = norm3(mid3(n2, n0))
-            uvm = mid2(uv2, uv0)
-            t1 = (p0, p1, pm, n0, n1, nm, uv0, uv1, uvm)
-            t2 = (pm, p1, p2, nm, n1, n2, uvm, uv1, uv2)
-        heapq.heappush(heap, (-max_edge_len(t1), next_idx, t1))
-        next_idx += 1
-        heapq.heappush(heap, (-max_edge_len(t2), next_idx, t2))
-        next_idx += 1
-
-    return [item[2] for item in heap]
-
-
-def sample_png_uv(img_tuple, u, v, contrast=1.0):
-    w, h, pixels = img_tuple
-    px = int((u % 1.0) * (w - 1))
-    py = int((v % 1.0) * (h - 1))
-    r, g, b = pixels[py][px]
-    if contrast != 1.0:
-        r = max(0, min(255, int(128 + (r - 128) * contrast)))
-        g = max(0, min(255, int(128 + (g - 128) * contrast)))
-        b = max(0, min(255, int(128 + (b - 128) * contrast)))
-    return (r, g, b)
-
-
-def eval_livery_material(livery_id, tri, textures, eval_offset=(0.0, 0.0, 0.0)):
-    p0, p1, p2, _n0, _n1, _n2, uv0, uv1, uv2 = tri
-    cx = (p0[0] + p1[0] + p2[0]) / 3.0 - eval_offset[0]
-    cy = (p0[1] + p1[1] + p2[1]) / 3.0 - eval_offset[1]
-    cz = (p0[2] + p1[2] + p2[2]) / 3.0 - eval_offset[2]
-    cu = (uv0[0] + uv1[0] + uv2[0]) / 3.0
-    cv = (uv0[1] + uv1[1] + uv2[1]) / 3.0
-
-    if livery_id == 'dolla' and 'dolla' in textures:
-        r, g, b = sample_png_uv(textures['dolla'], cu, cv, contrast=1.35)
-        return nearest_swatch(r, g, b, DOLLA_ALLOWED)
-
-    if livery_id == 'tartan' and 'tartan' in textures:
-        r, g, b = sample_png_uv(textures['tartan'], cu, cv, contrast=1.15)
-        return nearest_swatch(r, g, b)
-
-    if livery_id == 'shark':
-        # Naval warbird: nose red mouth + white shark teeth + dark eye on slate-grey hull
-        if cy > 0.34 and abs(cx) > 0.03 and 0.14 < cz < 0.39:
-            tooth = math.sin(cy * 52.0)
-            if abs(cx) > 0.06 and 0.31 < cz < 0.37 and 0.45 < cy < 0.56:
-                return 'pal_2_4' if math.hypot(cy - 0.50, cz - 0.34) > 0.024 else 'pal_4_1'
-            if cz < 0.25 and abs(tooth) > 0.45:
-                return 'pal_2_4'
-            return 'pal_4_4'
-        if cz > 0.30 and abs(cx) < 0.065:
-            return 'pal_0_3'
-        return 'pal_3_1'
-
-    if livery_id == 'splatter':
-        # Obsidian/charcoal base with bold neon paint splashes
-        h1 = math.sin(cx * 27.0 + cy * 19.0 + cz * 23.0)
-        h2 = math.cos(cx * 41.0 - cy * 31.0 + cz * 17.0)
-        if h1 > 0.72 and h2 > 0.15:
-            return 'pal_4_4'  # red
-        if h1 < -0.70 and h2 > 0.10:
-            return 'pal_3_4'  # cyan
-        if h2 < -0.76:
-            return 'pal_2_2'  # neon green
-        if abs(h1 * h2) > 0.62:
-            return 'pal_0_4'  # yellow
-        return 'pal_4_1'
-
-    if livery_id == 'camo':
-        gx = math.floor((cx + 1.0) * 11.0)
-        gy = math.floor((cy + 2.0) * 9.0)
-        gz = math.floor((cz + 1.0) * 11.0)
-        cell = (gx * 7 + gy * 13 + gz * 19) % 11
-        if cell in (0, 1, 2):
-            return 'pal_1_3'  # dark green
-        if cell in (3, 4):
-            return 'pal_1_0'  # olive / grey-green
-        if cell in (5, 6):
-            return 'pal_2_0'  # dark brown
-        if cell == 7:
-            return 'pal_4_1'  # near black
-        return 'pal_0_3'      # charcoal
-
-    if livery_id == 'racing':
-        # Racing blue body with twin white + red centerline stripes & gold pin
-        if abs(cx) < 0.032:
-            return 'pal_4_4'  # red center stripe
-        if abs(cx) < 0.072:
-            return 'pal_2_4'  # crisp white flanking stripes
-        if abs(cx) < 0.088:
-            return 'pal_2_3'  # gold pinstripe
-        return 'pal_3_2'      # racing blue
-
-    return 'chassis'
+    return out_parts
 
 
 def write_obj(out_path, positions, normals, tris_by_mat):
@@ -560,59 +253,6 @@ def write_obj(out_path, positions, normals, tris_by_mat):
             f.write(f'usemtl {mat_name}\n')
             for a, b, c in tris:
                 f.write(f'f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}\n')
-
-
-def build_livery_part(base_part, chassis_uv_tris, livery_id, textures, max_tris, max_edge=0.068, eval_offset=(0.0, 0.0, 0.0)):
-    base_pos, base_nrm, base_tris_by_mat = base_part
-    verts_map = {}
-    positions = []
-    normals = []
-    tris_by_mat = {}
-
-    def add_v(p, n):
-        key = (round(p[0], 5), round(p[1], 5), round(p[2], 5), round(n[0], 3), round(n[1], 3), round(n[2], 3))
-        vid = verts_map.get(key)
-        if vid is None:
-            positions.append(p)
-            normals.append(n)
-            vid = len(positions)
-            verts_map[key] = vid
-        return vid
-
-    # Copy non-chassis triangles verbatim
-    for mat_name, tris in base_tris_by_mat.items():
-        if mat_name == 'chassis':
-            continue
-        dst = tris_by_mat.setdefault(mat_name, [])
-        for ia, ib, ic in tris:
-            va = add_v(base_pos[ia - 1], base_nrm[ia - 1])
-            vb = add_v(base_pos[ib - 1], base_nrm[ib - 1])
-            vc = add_v(base_pos[ic - 1], base_nrm[ic - 1])
-            if va != vb and vb != vc and va != vc:
-                dst.append((va, vb, vc))
-
-    sub_tris = subdivide_chassis_tris(chassis_uv_tris, max_edge=max_edge, max_tris=max_tris)
-    for tri in sub_tris:
-        mat_name = eval_livery_material(livery_id, tri, textures, eval_offset=eval_offset)
-        va = add_v(tri[0], tri[3])
-        vb = add_v(tri[1], tri[4])
-        vc = add_v(tri[2], tri[5])
-        if va != vb and vb != vc and va != vc:
-            tris_by_mat.setdefault(mat_name, []).append((va, vb, vc))
-
-    for mat_name, tris in tris_by_mat.items():
-        def sort_key(tri_idx):
-            pa = positions[tri_idx[0] - 1]
-            pb = positions[tri_idx[1] - 1]
-            pc = positions[tri_idx[2] - 1]
-            return (
-                round((pa[1] + pb[1] + pc[1]) / 3.0 * 6.0),
-                round((pa[0] + pb[0] + pc[0]) / 3.0 * 6.0),
-                round((pa[2] + pb[2] + pc[2]) / 3.0 * 6.0),
-            )
-        tris.sort(key=sort_key)
-
-    return positions, normals, tris_by_mat
 
 
 def _append_gltf_part(verts_map, positions, normals, tris_by_mat, gltf_path, mat_override_fn, transform_fn=None, prim_filter=None):
@@ -878,13 +518,10 @@ def main():
     }
     written = []
     summary = {'meshes': {}}
-    part_cache = {}
     for mesh_idx, suffix in lod_meshes:
         if mesh_idx >= len(gltf['meshes']):
             continue
-        parts, part_uv_tris = convert_mesh_parts(gltf, bin_data, mesh_idx, z_offset=args.z_offset)
-        if suffix in ('', '_lod1'):
-            part_cache[suffix] = (parts, part_uv_tris)
+        parts = convert_mesh_parts(gltf, bin_data, mesh_idx, z_offset=args.z_offset)
         for part, (pos, nrm, tris_by_mat) in parts.items():
             total = sum(len(v) for v in tris_by_mat.values())
             if total == 0:
@@ -902,64 +539,6 @@ def main():
                 'triangles_by_material': {k: len(v) for k, v in tris_by_mat.items()},
                 'total_triangles': total,
             }
-
-    # Build 6 custom livery shells + matching wing/blade livery parts (LOD0 + LOD1)
-    liv_dir = os.path.join(base_dir, 'assets_gtav', 'exported', 'liveries')
-    textures = {}
-    for key, fname in (('dolla', 'dolla_dolla.png'), ('tartan', 'blue_tartan.png')):
-        fpath = os.path.join(liv_dir, fname)
-        if os.path.isfile(fpath):
-            textures[key] = load_png_downsampled(fpath, step=4)
-
-    part_eval_offsets = {
-        'body': (0.0, 0.0, 0.0),
-        'wing_l': (+WING_HINGE_X, 0.0, -WING_HINGE_Z),
-        'wing_r': (-WING_HINGE_X, 0.0, -WING_HINGE_Z),
-        'fins_l': (0.0, 0.0, 0.0),
-        'fins_r': (0.0, 0.0, 0.0),
-    }
-    livery_ids = ('dolla', 'tartan', 'shark', 'splatter', 'camo', 'racing')
-    for liv_id in livery_ids:
-        for suffix, max_tris in (('', 12500), ('_lod1', 2400)):
-            if suffix not in part_cache:
-                continue
-            cached_parts, cached_uvs = part_cache[suffix]
-            lpos, lnrm, ltbm = build_livery_part(
-                cached_parts['body'], cached_uvs['body'], liv_id, textures, max_tris=max_tris, max_edge=0.068
-            )
-            lfile = f'oppressor2_shell_liv_{liv_id}{suffix}.obj'
-            lpath = os.path.join(args.out_dir, lfile)
-            write_obj(lpath, lpos, lnrm, ltbm)
-            written.append(lpath)
-            summary['meshes'][lfile] = {
-                'part': f'livery_{liv_id}',
-                'unique_vertices': len(lpos),
-                'total_triangles': sum(len(v) for v in ltbm.values()),
-            }
-
-            part_max_tris = 700 if suffix == '' else 220
-            part_max_edge = 0.035 if suffix == '' else 0.06
-            for pname in ('wing_l', 'wing_r', 'fins_l', 'fins_r'):
-                if pname not in cached_parts or not cached_uvs.get(pname):
-                    continue
-                ppos, pnrm, ptbm = build_livery_part(
-                    cached_parts[pname],
-                    cached_uvs[pname],
-                    liv_id,
-                    textures,
-                    max_tris=part_max_tris,
-                    max_edge=part_max_edge,
-                    eval_offset=part_eval_offsets[pname],
-                )
-                pfile = f'{part_stems[pname]}_liv_{liv_id}{suffix}.obj'
-                ppath = os.path.join(args.out_dir, pfile)
-                write_obj(ppath, ppos, pnrm, ptbm)
-                written.append(ppath)
-                summary['meshes'][pfile] = {
-                    'part': f'{pname}_livery_{liv_id}',
-                    'unique_vertices': len(ppos),
-                    'total_triangles': sum(len(v) for v in ptbm.values()),
-                }
 
     addon_written, addon_report = build_addon_objs(base_dir, args.out_dir, z_offset=args.z_offset)
     written.extend(addon_written)
