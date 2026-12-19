@@ -201,7 +201,8 @@ gta6-oppressor-mk2/
 ├── .vscode/                        # Luau LSP & VISE task configuration (uses ${env:VISE_DIR})
 ├── AGENTS.md                       # Contributor & AI coding agent engineering guide
 ├── CREDITS.md                      # Framework, tooling, inspiration & IP acknowledgements
-└── GEMINI.md                       # Imports @AGENTS.md
+├── GEMINI.md                       # Imports @AGENTS.md
+└── LICENSE                         # MIT License
 ```
 
 ---
@@ -233,6 +234,12 @@ See [AGENTS.md](AGENTS.md) for architecture details, GTA VI `1.0.2.1` native con
 ## Credits
 
 See [CREDITS.md](CREDITS.md) for framework, tooling, community inspiration, and IP acknowledgements.
+
+---
+
+## License
+
+Licensed under the [MIT License](LICENSE).
 
 ---
 
